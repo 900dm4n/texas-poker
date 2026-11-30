@@ -121,6 +121,12 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 
 ---
 
+## 📜 License
+
+This project is released under the **[MIT License](LICENSE)** — free for anyone to use, copy, modify and share, including commercially. Just keep the copyright notice.
+
+The bundled portable Python in `python/` is not covered by this license; it keeps its own PSF License (see below).
+
 ## 📄 Credits
 
 - Portable Python: the official Windows embeddable package from [python.org](https://www.python.org/), distributed under the PSF License (see `python/LICENSE.txt`).
