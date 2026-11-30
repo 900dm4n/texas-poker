@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1a14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Texas Hold'em</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<!-- All visible text comes from static/i18n.js (data-i18n = text, data-i18n-ph = placeholder). -->
+
+<!-- ============ JOIN ============ -->
+<div id="screen-join" class="screen hidden">
+  <div class="join-card panel">
+    <div class="logo"><span class="suit-s">♠</span> Texas Hold'em <span class="suit-h">♥</span></div>
+    <p class="sub" data-i18n="join.sub"></p>
+    <label class="field"><span data-i18n="join.name"></span>
+      <input id="join-name" maxlength="16" autocomplete="off" data-i18n-ph="join.name_ph">
+    </label>
+    <div class="field-label" data-i18n="join.avatar"></div>
+    <div id="avatar-grid" class="avatar-grid"></div>
+    <button id="join-btn" class="btn primary big" data-i18n="join.btn"></button>
+    <div id="join-error" class="error"></div>
+    <button id="howto-btn" class="btn small ghost howto-btn">❓ <span data-i18n="howto.btn"></span></button>
+  </div>
+
+  <div class="lang-switch" role="group">
+    <span class="lang-label" data-i18n="lang.label"></span>
+    <button class="lang-btn" data-lang="en"><span class="flag" data-flag="en"></span><span>English</span></button>
+    <button class="lang-btn" data-lang="vi"><span class="flag" data-flag="vi"></span><span>Tiếng Việt</span></button>
+  </div>
+</div>
+
+<!-- ============ LOBBY ============ -->
+<div id="screen-lobby" class="screen hidden">
+  <div class="lobby-wrap">
+    <header class="lobby-header">
+      <div class="logo small"><span class="suit-s">♠</span> <span data-i18n="lobby.title"></span></div>
+      <div class="spacer"></div>
+      <div id="lobby-me" class="me-chip"></div>
+      <button id="edit-profile-btn" class="btn" data-i18n="lobby.edit_profile"></button>
+      <button id="leave-btn" class="btn ghost" data-i18n="lobby.leave"></button>
+    </header>
+
+    <div class="lobby-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <h2><span data-i18n="lobby.players"></span> <span id="slot-count" class="count"></span></h2>
+          <div class="spacer"></div>
+          <button id="claim-host-btn" class="btn small hidden" data-i18n="host.take_back"></button>
+          <button id="transfer-host-btn" class="btn small hidden" data-i18n="host.transfer"></button>
+        </div>
+        <div id="transfer-bar" class="transfer-bar hidden">
+          <span id="transfer-hint"></span>
+          <button id="transfer-cancel" class="btn tiny ghost" data-i18n="lobby.cancel"></button>
+        </div>
+        <div id="player-list" class="player-list"></div>
+        <p class="hint" data-i18n="lobby.players_hint"></p>
+      </section>
+
+      <div class="lobby-right">
+        <!-- shown while a match is running (players who quit / joined late wait here) -->
+        <section id="match-panel" class="panel match-panel hidden">
+          <div class="panel-head">
+            <h2 data-i18n="match.title"></h2>
+            <span id="match-hand" class="count"></span>
+            <div class="spacer"></div>
+            <button id="match-return-btn" class="btn small hidden" data-i18n="match.return_all"></button>
+          </div>
+          <p id="match-note" class="hint"></p>
+          <div id="match-list" class="match-list"></div>
+        </section>
+
+        <section id="settings-panel" class="panel">
+          <h2 data-i18n="set.title"></h2>
+          <div class="settings-row">
+            <div class="settings-form">
+              <label class="field"><span data-i18n="set.chips"></span> <small data-i18n="set.chips_same"></small>
+                <input type="number" id="set-chips" min="100" step="100">
+              </label>
+              <div class="blinds-row">
+                <label class="field"><span data-i18n="set.sb"></span> <input type="number" id="set-sb" min="1"></label>
+                <label class="field"><span data-i18n="set.bb"></span> <input type="number" id="set-bb" min="2"></label>
+              </div>
+              <div id="depth-note" class="hint"></div>
+              <div id="settings-note" class="hint"></div>
+            </div>
+            <div class="reco">
+              <h3 data-i18n="set.reco_title"></h3>
+              <div id="reco-list" class="reco-list"></div>
+            </div>
+          </div>
+          <button id="start-btn" class="btn start" data-i18n="set.start"></button>
+          <div id="start-note" class="hint center"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ GAME ============ -->
+<div id="screen-game" class="screen hidden">
+  <div class="topbar">
+    <button id="quit-game-btn" class="btn small quit-btn" data-i18n="game.quit"></button>
+    <button id="return-all-btn" class="btn small return-btn hidden" data-i18n="game.return_all"></button>
+    <span id="hand-info" class="tag"></span>
+    <span id="blind-info" class="tag"></span>
+    <span id="stage-info" class="tag stage"></span>
+    <span id="top-pot" class="tag top-pot hidden"></span>
+    <span id="top-best" class="top-best"></span>
+    <span class="spacer"></span>
+    <span id="me-info" class="tag"></span>
+    <button class="btn small ghost fs-btn hidden" title="Fullscreen">⛶</button>
+  </div>
+
+  <div id="table-area" class="table-area">
+    <div class="table">
+      <div class="felt">
+        <div class="felt-logo">TEXAS HOLD'EM</div>
+        <div id="deck" class="deck pos-right" aria-hidden="true">
+          <div class="card back"></div><div class="card back"></div><div class="card back"></div>
+          <span class="deck-label" data-i18n="deck.label"></span>
+        </div>
+        <div id="pot" class="pot pos-top"></div>
+        <div id="community" class="community"></div>
+        <div id="table-msg" class="table-msg"></div>
+      </div>
+    </div>
+    <div id="seats"></div>
+    <div id="stage-banner" class="stage-banner" aria-live="polite"></div>
+  </div>
+
+  <div id="action-bar" class="action-bar"></div>
+
+  <div id="log-panel" class="corner-panel log-panel">
+    <div class="corner-head">
+      <span data-i18n="log.title"></span>
+      <button id="log-toggle" class="btn tiny"></button>
+    </div>
+    <div id="log-list" class="log-list"></div>
+  </div>
+
+  <div id="ranks-panel" class="corner-panel ranks-panel">
+    <div class="corner-head"><span data-i18n="ranks.title"></span><small data-i18n="ranks.order"></small></div>
+    <div id="ranks-list"></div>
+  </div>
+
+  <div id="result-panel" class="result-panel hidden"></div>
+  <div id="gameover-panel" class="gameover hidden"></div>
+</div>
+
+<div id="profile-modal" class="modal hidden">
+  <div class="panel modal-card">
+    <h2 data-i18n="profile.title"></h2>
+    <label class="field"><span data-i18n="profile.name"></span> <input id="profile-name" maxlength="16"></label>
+    <div class="field-label" data-i18n="profile.avatar"></div>
+    <div id="profile-avatars" class="avatar-grid"></div>
+    <div class="modal-actions">
+      <button id="profile-cancel" class="btn ghost" data-i18n="lobby.cancel"></button>
+      <button id="profile-save" class="btn primary" data-i18n="profile.save"></button>
+    </div>
+  </div>
+</div>
+
+<div class="rotate-hint">
+  <div class="rotate-phone">📱</div>
+  <h2 data-i18n="rotate.title"></h2>
+  <p data-i18n="rotate.text"></p>
+  <button class="btn primary fs-btn hidden" data-i18n="rotate.btn"></button>
+</div>
+
+<div id="howto-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+  <div class="panel modal-card howto-card">
+    <div class="howto-head">
+      <h2 id="howto-title" data-i18n="howto.title"></h2>
+      <button id="howto-x" class="btn tiny ghost" aria-label="Close">✕</button>
+    </div>
+    <div id="howto-body" class="howto-body"></div>
+    <div class="modal-actions"><button id="howto-ok" class="btn primary" data-i18n="howto.ok"></button></div>
+  </div>
+</div>
+
+<div id="kicked-modal" class="modal hidden">
+  <div class="panel modal-card kicked-card">
+    <div class="kicked-icon">⛔</div>
+    <h2 data-i18n="kicked.title"></h2>
+    <p class="hint" data-i18n="kicked.text"></p>
+    <button id="kicked-ok" class="btn primary" data-i18n="ok"></button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/static/i18n.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

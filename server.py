@@ -1,0 +1,749 @@
+"""Texas Hold'em LAN web server (Python standard library only).
+
+Run:  python server.py [--port 8000]
+Then open the printed address in a browser. Other computers on the same network
+use the LAN address. Press Ctrl+C to stop.
+
+Text shown to players is produced by the browser (English / Vietnamese), so the server
+sends *keys + data* for log lines and errors; the English text is included as a fallback.
+"""
+import argparse
+import json
+import mimetypes
+import os
+import random
+import secrets
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)  # needed for the embeddable (portable) Python
+import poker  # noqa: E402
+import bots  # noqa: E402
+
+STATIC_DIR = os.path.join(BASE, "static")
+AVATAR_DIR = os.path.join(BASE, "avatars")
+AVATAR_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp")
+
+MIN_PLAYERS = 2    # Texas Hold'em needs at least 2 players...
+MAX_PLAYERS = 10   # ...and a standard full-ring table seats at most 10
+OFFLINE_AFTER = 15  # seconds without polling -> considered disconnected
+AUTO_ACT_AFTER = 20  # disconnected player's turn is auto checked/folded after this
+
+# names/notes are translated in the browser by `key`
+RECOMMENDED = [
+    {"key": "wsop", "name": "WSOP Main Event", "note": "World Series of Poker flagship", "chips": 60000, "sb": 100, "bb": 200},
+    {"key": "deep", "name": "Deep-stack live event", "note": "Big series side events", "chips": 30000, "sb": 100, "bb": 200},
+    {"key": "live", "name": "Standard live tournament", "note": "Casino daily / weekly", "chips": 20000, "sb": 100, "bb": 200},
+    {"key": "mtt", "name": "Online tournament (MTT)", "note": "Typical online starting stack", "chips": 10000, "sb": 50, "bb": 100},
+    {"key": "home", "name": "Home game", "note": "Classic home-game stack", "chips": 5000, "sb": 25, "bb": 50},
+    {"key": "sng", "name": "Sit & Go", "note": "Single-table tournament", "chips": 1500, "sb": 10, "bb": 20},
+    {"key": "turbo", "name": "Turbo / Hyper", "note": "Fast, short stacks", "chips": 500, "sb": 10, "bb": 20},
+]
+
+# English fallback text for log entries (the browser has its own EN/VI templates)
+LOG_EN = {
+    "hand_start": "--- Hand #{n} --- Dealer: {dealer}",
+    "post_sb": "{name} posts small blind {amount}",
+    "post_bb": "{name} posts big blind {amount}",
+    "street": "{stage}: {cards}",
+    "fold": "{name} folds", "check": "{name} checks", "call": "{name} calls {amount}",
+    "bet": "{name} bets {amount}", "raise": "{name} raises {by} to {to}",
+    "uncalled": "Uncalled {amount} returned to {name}",
+    "win_fold": "{name} wins {amount} (everyone else folded)",
+    "shows": "{name} shows {cards}", "win_pot": "{names} win {amount}",
+    "busted": "{name} is out of chips and now watching",
+    "champion": "*** {name} wins the game with {chips} chips! ***",
+    "joined": "{name} joined the lobby", "left": "{name} left the lobby",
+    "now_host": "{name} is now the host", "host_transfer": "{by} made {name} the host",
+    "bot_added": "{by} added {name} ({level} bot)", "bot_removed": "{name} (bot) was removed",
+    "kicked": "{name} was kicked from the lobby",
+    "settings": "Starting chips set to {chips} (blinds {sb}/{bb})",
+    "game_started": "Game started: {n} players, {chips} chips each, blinds {sb}/{bb}",
+    "auto_act": "{name} is disconnected - auto {action}",
+    "ended": "Everyone was returned to the lobby",
+    "quit": "{name} quit the game",
+    "all_quit": "Every player quit - back to the lobby",
+}
+
+# English fallback text for errors (the browser translates by code)
+ERR_EN = {
+    "not_joined": "You are not in the lobby - please join again",
+    "enter_name": "Please enter a name",
+    "lobby_full": "Lobby is full ({max} players max for Texas Hold'em)",
+    "only_manager": "Only the host can do that",
+    "lobby_only": "You can only do that in the lobby",
+    "unknown_level": "Unknown bot difficulty",
+    "player_gone": "That player is no longer in the lobby",
+    "cant_remove_self": "You can't remove yourself - use Leave instead",
+    "whole_numbers": "Chips and blinds must be whole numbers",
+    "chips_range": "Starting chips must be between 100 and 100,000,000",
+    "blinds_invalid": "Blinds must be positive and the small blind can't exceed the big blind",
+    "bb_too_big": "Big blind must be at most half the starting chips",
+    "game_running": "A game is already running",
+    "need_players": "Need at least {min} players to start",
+    "no_game": "No game is running",
+    "bad_amount": "Invalid amount",
+    "bad_host_target": "Only a real player who is not on the server computer can be made host",
+    "server_pc_only": "Only a player on the server computer can do that",
+    "bad_request": "Bad request",
+}
+
+
+def lan_ips():
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # no packet is sent; just picks the outgoing interface
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return [ip for ip in ips if not ip.startswith("127.")]
+
+
+def list_avatars():
+    os.makedirs(AVATAR_DIR, exist_ok=True)
+    return sorted(f for f in os.listdir(AVATAR_DIR) if f.lower().endswith(AVATAR_EXT))
+
+
+class ApiError(Exception):
+    def __init__(self, code, **args):
+        msg = ERR_EN.get(code, code)
+        try:
+            msg = msg.format(**args)
+        except (KeyError, IndexError):
+            pass
+        super().__init__(msg)
+        self.code = code
+        self.args_ = args
+
+
+class App:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.players = {}   # id -> player dict
+        self.tokens = {}    # secret token -> id
+        self.order = []     # join order
+        self.host_id = None
+        self.host_manual = False  # True after "Transfer Host" (overrides the server-PC default)
+        self.settings = {"chips": 10000, "sb": 50, "bb": 100}
+        self.game = None
+        self.game_ids = []
+        self.quit_ids = set()  # players who quit the running match (they wait in the lobby)
+        self.log_entries = []
+        self.server_ip = (lan_ips() or ["127.0.0.1"])[0]
+        self.local_ips = set(lan_ips())
+        self.kicked = {}      # token -> time, so the kicked client can be told why
+        self.bot_key = None   # the turn a bot is currently "thinking" about
+        self.bot_at = 0.0     # when that bot will act
+
+    # ---- utilities
+    def log(self, key, **args):
+        tmpl = LOG_EN.get(key, key)
+        flat = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in args.items()}
+        try:
+            msg = tmpl.format(**flat)
+        except (KeyError, IndexError):
+            msg = tmpl
+        self.log_entries.append({"t": time.strftime("%H:%M:%S"), "k": key, "a": args, "msg": msg})
+        del self.log_entries[:-1000]
+
+    def _player(self, token):
+        pid = self.tokens.get(token or "")
+        if not pid or pid not in self.players:
+            raise ApiError("not_joined")
+        return self.players[pid]
+
+    def _online(self, p):
+        return bool(p.get("bot")) or time.time() - p["last_seen"] < OFFLINE_AFTER
+
+    def _humans(self):
+        return [self.players[pid] for pid in self.order if not self.players[pid].get("bot")]
+
+    def is_local(self, ip):
+        """True when the request comes from the computer running the server."""
+        if not ip:
+            return False
+        if ip.startswith("127.") or ip in ("::1", "localhost"):
+            return True
+        if ip not in self.local_ips:  # the LAN address may have changed since startup
+            self.local_ips |= set(lan_ips())
+        return ip in self.local_ips
+
+    def _server_pc(self, p):
+        return not p.get("bot") and self.is_local(p.get("ip", ""))
+
+    def can_manage(self, p, ip):
+        """The host, and anyone on the server computer, can manage the lobby."""
+        return p["id"] == self.host_id or self.is_local(ip)
+
+    def _require_manage(self, p, ip):
+        if not self.can_manage(p, ip):
+            raise ApiError("only_manager")
+
+    def _set_host(self, pid, manual):
+        if self.host_id != pid:
+            self.host_id = pid
+            if pid:
+                self.log("now_host", name=self.players[pid]["name"])
+        self.host_manual = manual
+
+    def _pick_host(self):
+        """By default the player on the server PC is the host. A host chosen with
+        "Transfer Host" keeps it while online; otherwise it falls back to the server PC."""
+        host = self.players.get(self.host_id)
+        host_ok = bool(host) and not host.get("bot") and self._online(host)
+        if host_ok and self.host_manual:
+            return
+        humans = [p for p in self._humans() if self._online(p)]
+        local = [p for p in humans if self._server_pc(p)]
+        if local:
+            if host_ok and self._server_pc(host):
+                return
+            self._set_host(local[0]["id"], False)
+        elif not host_ok:
+            self._set_host(humans[0]["id"] if humans else (self._humans() or [{"id": None}])[0]["id"], False)
+
+    def _remove(self, pid, key="left"):
+        p = self.players.pop(pid, None)
+        if not p:
+            return
+        self.tokens.pop(p["token"], None)
+        self.order.remove(pid)
+        self.quit_ids.discard(pid)
+        self.log(key, name=p["name"])
+        if self.host_id == pid:
+            self.host_id = None
+            self.host_manual = False
+            self._pick_host()
+
+    def _end_game(self, key="ended"):
+        if self.game:
+            self.log(key)
+        self.game = None
+        self.game_ids = []
+        self.quit_ids = set()
+
+    # ---- API
+    def join(self, data, ip):
+        name = str(data.get("name", "")).strip()[:16]
+        if not name:
+            raise ApiError("enter_name")
+        avatars = list_avatars()
+        avatar = data.get("avatar")
+        if avatar not in avatars:
+            avatar = avatars[0] if avatars else ""
+        with self.lock:
+            old = self.tokens.get(data.get("token") or "")
+            if old in self.players:  # already joined: just update the profile
+                p = self.players[old]
+                p.update(name=name, avatar=avatar, ip=ip, last_seen=time.time())
+                return {"token": p["token"], "id": p["id"]}
+            if len(self.players) >= MAX_PLAYERS:
+                raise ApiError("lobby_full", max=MAX_PLAYERS)
+            taken = {p["name"].lower() for p in self.players.values()}
+            base, n = name, 2
+            while name.lower() in taken:
+                name = f"{base[:13]} {n}"
+                n += 1
+            pid, token = secrets.token_hex(4), secrets.token_urlsafe(16)
+            self.players[pid] = {"id": pid, "token": token, "name": name, "avatar": avatar,
+                                 "ip": ip, "last_seen": time.time()}
+            self.tokens[token] = pid
+            self.order.append(pid)
+            self.log("joined", name=name)
+            self._pick_host()
+            return {"token": token, "id": pid}
+
+    def leave(self, data):
+        with self.lock:
+            p = self._player(data.get("token"))
+            if self.game and p["id"] in self.game_ids:
+                self.game.remove_player(p["id"])
+            self._remove(p["id"])
+            return {"ok": True}
+
+    def add_bot(self, data, ip):
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            if self.game:
+                raise ApiError("lobby_only")
+            level = data.get("difficulty")
+            if level not in bots.DIFFICULTIES:
+                raise ApiError("unknown_level")
+            if len(self.players) >= MAX_PLAYERS:
+                raise ApiError("lobby_full", max=MAX_PLAYERS)
+            taken = {q["name"] for q in self.players.values()}
+            names = [n for n in bots.BOT_NAMES[level] if n not in taken] or \
+                    [f"Bot {i}" for i in range(1, 100) if f"Bot {i}" not in taken]
+            used = {q["avatar"] for q in self.players.values()}
+            avatars = list_avatars()
+            avatar = random.choice([a for a in avatars if a not in used] or avatars or [""])
+            pid = "bot" + secrets.token_hex(3)
+            self.players[pid] = {"id": pid, "token": None, "name": random.choice(names), "avatar": avatar,
+                                 "ip": "", "last_seen": time.time(), "bot": level}
+            self.order.append(pid)
+            self.log("bot_added", by=p["name"], name=self.players[pid]["name"], level=level)
+            return {"ok": True, "id": pid}
+
+    def kick(self, data, ip):
+        """Remove a bot or a joined player (host / server PC only, lobby only)."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            if self.game:
+                raise ApiError("lobby_only")
+            target = self.players.get(data.get("id"))
+            if not target:
+                raise ApiError("player_gone")
+            if target["id"] == p["id"]:
+                raise ApiError("cant_remove_self")
+            if target.get("bot"):
+                self._remove(target["id"], "bot_removed")
+            else:
+                self.kicked[target["token"]] = time.time()
+                self._remove(target["id"], "kicked")
+            return {"ok": True}
+
+    def transfer_host(self, data, ip):
+        """Make a real (remote) player the host. Server-PC players and bots can't be chosen."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            target = self.players.get(data.get("id"))
+            if not target:
+                raise ApiError("player_gone")
+            if target.get("bot") or self._server_pc(target) or target["id"] == self.host_id \
+                    or not self._online(target):
+                raise ApiError("bad_host_target")
+            self.host_id = target["id"]
+            self.host_manual = True
+            self.log("host_transfer", by=p["name"], name=target["name"])
+            return {"ok": True}
+
+    def claim_host(self, data, ip):
+        """A player on the server PC takes the host role back."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            if not self.is_local(ip):
+                raise ApiError("server_pc_only")
+            self._set_host(p["id"], False)
+            return {"ok": True}
+
+    def update_settings(self, data, ip):
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            if self.game:
+                raise ApiError("lobby_only")
+            try:
+                chips, sb, bb = int(data["chips"]), int(data["sb"]), int(data["bb"])
+            except (KeyError, TypeError, ValueError):
+                raise ApiError("whole_numbers")
+            if not 100 <= chips <= 100_000_000:
+                raise ApiError("chips_range")
+            if sb < 1 or bb < 2 or sb > bb:
+                raise ApiError("blinds_invalid")
+            if bb * 2 > chips:
+                raise ApiError("bb_too_big")
+            self.settings = {"chips": chips, "sb": sb, "bb": bb}
+            self.log("settings", chips=chips, sb=sb, bb=bb)
+            return {"ok": True}
+
+    def start(self, data, ip):
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            if self.game:
+                raise ApiError("game_running")
+            seated = [self.players[pid] for pid in self.order if self._online(self.players[pid])]
+            if len(seated) < MIN_PLAYERS:
+                raise ApiError("need_players", min=MIN_PLAYERS)
+            seated = seated[:MAX_PLAYERS]
+            st = self.settings
+            self.log_entries = []
+            self.quit_ids = set()
+            self.log("game_started", n=len(seated), chips=st["chips"], sb=st["sb"], bb=st["bb"])
+            self.game = poker.Table([(q["id"], q["name"], q["avatar"]) for q in seated],
+                                    st["chips"], st["sb"], st["bb"], self.log)
+            self.game_ids = [q["id"] for q in seated]
+            self.game.start_hand()
+            return {"ok": True}
+
+    def action(self, data):
+        with self.lock:
+            p = self._player(data.get("token"))
+            if not self.game:
+                raise ApiError("no_game")
+            try:
+                amount = int(data.get("amount") or 0)
+            except (TypeError, ValueError):
+                raise ApiError("bad_amount")
+            try:
+                self.game.act(p["id"], str(data.get("action")), amount)
+            except poker.GameError as e:
+                err = ApiError(e.code, **e.args_)
+                err.args = (str(e),)
+                raise err
+            return {"ok": True}
+
+    def quit_game(self, data):
+        """Leave the running match and wait in the lobby until everyone returns."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            if not self.game:
+                raise ApiError("no_game")
+            if p["id"] in self.quit_ids:
+                return {"ok": True}
+            if p["id"] in self.game_ids:
+                self.game.remove_player(p["id"])
+            self.quit_ids.add(p["id"])
+            self.log("quit", name=p["name"])
+            # every real player has quit: nobody left to play for, so end the match
+            humans_in_game = [pid for pid in self.game_ids
+                              if pid in self.players and not self.players[pid].get("bot")]
+            if humans_in_game and all(pid in self.quit_ids for pid in humans_in_game):
+                self._end_game("all_quit")
+            return {"ok": True}
+
+    def end_game(self, data, ip):
+        """"Return All To Lobby" (host / server PC)."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            self._end_game()
+            return {"ok": True}
+
+    # ---- periodic housekeeping (runs in a background thread)
+    def tick(self):
+        job = None
+        with self.lock:
+            now = time.time()
+            for pid in list(self.order):
+                p = self.players[pid]
+                seated = self.game is not None and pid in self.game_ids
+                if not p.get("bot") and not seated and now - p["last_seen"] > OFFLINE_AFTER:
+                    self._remove(pid)
+            if not self._humans():  # nobody left to play with: clear out the bots
+                for pid in list(self.order):
+                    self._remove(pid)
+                self.game, self.game_ids, self.quit_ids = None, [], set()
+            self._pick_host()
+            g = self.game
+            if g:
+                g.tick()
+                if g.current is not None:
+                    s = g.seats[g.current]
+                    p = self.players.get(s.id)
+                    if p and p.get("bot"):
+                        job = self._bot_job(g, s, p, now)
+                    elif p is None or now - p["last_seen"] > AUTO_ACT_AFTER:
+                        legal = g.legal(s.id)
+                        act = "check" if legal["can_check"] else "fold"
+                        self.log("auto_act", name=s.name, action=act)
+                        g.act(s.id, act)
+        if job:  # think outside the lock so the web server stays responsive
+            key, pid, view = job
+            action, amount = bots.decide(view)
+            with self.lock:
+                g = self.game
+                if g and self._turn_key(g) == key:
+                    try:
+                        g.act(pid, action, amount)
+                    except ValueError:
+                        legal = g.legal(pid)
+                        if legal:
+                            g.act(pid, "check" if legal["can_check"] else "call")
+
+    @staticmethod
+    def _turn_key(g):
+        return (id(g), g.hand_no, g.stage, g.current, g.current_bet, g.pot())
+
+    def _bot_job(self, g, s, p, now):
+        key = self._turn_key(g)
+        if key != self.bot_key:  # new turn: start "thinking"
+            self.bot_key = key
+            self.bot_at = now + bots.think_time(p["bot"])
+            return None
+        if now < self.bot_at:
+            return None
+        self.bot_at = now + 5  # don't start a second decision for the same turn
+        legal = g.legal(s.id)
+        n = len(g.seats)
+        live = [x for x in g.seats if x.in_hand and not x.folded]
+        behind, i = 0, g.current
+        while i != g.dealer:  # players still to act after this bot (position)
+            i = (i + 1) % n
+            x = g.seats[i]
+            if x.in_hand and not x.folded and not x.all_in:
+                behind += 1
+        view = dict(legal, difficulty=p["bot"], hole=list(s.hole), board=list(g.community),
+                    stage=g.stage, bb=g.bb, sb=g.sb, stack=s.chips, stack_bb=s.chips / g.bb,
+                    n_opp=len(live) - 1, n_behind=behind)
+        return key, s.id, view
+
+    # ---- state for one viewer
+    def state(self, token, ip):
+        with self.lock:
+            me = None
+            pid = self.tokens.get(token or "")
+            if pid in self.players:
+                me = self.players[pid]
+                me["last_seen"] = time.time()
+                me["ip"] = ip
+            players = []
+            for qid in self.order:
+                q = self.players[qid]
+                server_pc = self._server_pc(q)
+                players.append({"id": qid, "name": q["name"], "avatar": q["avatar"],
+                                "ip": self.server_ip if server_pc else q["ip"],
+                                "server_pc": server_pc,
+                                "is_host": qid == self.host_id, "online": self._online(q),
+                                "in_game": qid in self.game_ids, "quit": qid in self.quit_ids,
+                                "bot": q.get("bot")})
+            kicked = self.kicked.pop(token, None) is not None if token else False
+            in_lobby = me is not None and me["id"] in self.quit_ids
+            out = {
+                "you": {"id": me["id"], "name": me["name"], "avatar": me["avatar"],
+                        "is_host": me["id"] == self.host_id,
+                        "server_pc": self.is_local(ip),
+                        "can_manage": self.can_manage(me, ip),
+                        "quit": in_lobby} if me else None,
+                "kicked": kicked,
+                "phase": "game" if self.game and not in_lobby else "lobby",
+                "game_running": self.game is not None,
+                "lobby": {"players": players, "max": MAX_PLAYERS, "min": MIN_PLAYERS,
+                          "settings": self.settings, "host_id": self.host_id},
+                "match": self._match_view() if self.game else None,
+                "log": self.log_entries[-300:],
+                "game": self._game_view(me["id"] if me else None) if self.game and not in_lobby else None,
+            }
+            return out
+
+    def _match_view(self):
+        """Who is still in the running match - shown to players waiting in the lobby."""
+        g = self.game
+        out = []
+        for s in g.seats:
+            status = "quit" if s.quit else "out" if s.busted else "playing"
+            out.append({"id": s.id, "name": s.name, "avatar": s.avatar, "chips": s.chips,
+                        "status": status, "bot": (self.players.get(s.id) or {}).get("bot")})
+        return {"hand_no": g.hand_no, "stage": g.stage, "seats": out}
+
+    def _game_view(self, viewer):
+        g = self.game
+        show_ids = set()
+        if g.result and g.result["type"] == "showdown":
+            show_ids = {h["id"] for h in g.result["hands"]}
+        elif g.phase and g.phase["name"] == "reveal":
+            show_ids = {s.id for s in g.live()}  # showdown: everyone's cards flip up
+        phase = None
+        if g.phase:
+            now = time.time()
+            phase = {"name": g.phase["name"], "stage": g.phase["stage"], "kind": g.phase["kind"],
+                     "id": g.phase["id"],
+                     "ms_elapsed": int((now - g.phase["start"]) * 1000),
+                     "ms_left": max(0, int((g.phase["until"] - now) * 1000)),
+                     "ms_total": int((g.phase["until"] - g.phase["start"]) * 1000)}
+        seats = []
+        for i, s in enumerate(g.seats):
+            p = self.players.get(s.id)
+            if s.id == viewer or s.id in show_ids:
+                cards = list(s.hole)
+            elif s.hole and not s.folded:
+                cards = ["XX", "XX"]  # face down
+            else:
+                cards = []
+            seats.append({
+                "id": s.id, "name": s.name, "avatar": s.avatar, "chips": s.chips, "bet": s.bet,
+                "total": s.total, "folded": s.folded, "all_in": s.all_in, "busted": s.busted,
+                "quit": s.quit, "in_hand": s.in_hand, "cards": cards, "last_action": s.last_action,
+                "is_dealer": i == g.dealer, "is_sb": i == g.sb_idx, "is_bb": i == g.bb_idx,
+                "is_current": i == g.current, "online": bool(p) and self._online(p),
+                "bot": p.get("bot") if p else None,
+            })
+        me_seat = g.seats[g.seat_of(viewer)] if viewer and g.seat_of(viewer) is not None else None
+        my_best = None
+        if me_seat and me_seat.hole and not me_seat.folded and g.stage != "game_over":
+            my_best = poker.best_hand(me_seat.hole + g.community)
+        return {
+            "hand_no": g.hand_no, "stage": g.stage, "sb": g.sb, "bb": g.bb,
+            "phase": phase,
+            "dealing": bool(phase and phase["name"] == "deal"),
+            "community": g.community, "pot": g.pot(), "seats": seats,
+            "current_id": g.seats[g.current].id if g.current is not None else None,
+            "actions": g.legal(viewer) if viewer else None,
+            "my_best": my_best,
+            "is_player": me_seat is not None,
+            "spectating": me_seat is None or me_seat.busted,
+            "result": g.result,
+            "next_hand_in": max(0, round(g.next_hand_at - time.time())) if g.next_hand_at and g.stage == "hand_over" else None,
+            "champion": g.champion,
+        }
+
+
+APP = App()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "TexasPoker/1.0"
+
+    def log_message(self, *args):
+        pass  # keep the console clean
+
+    def _send(self, code, body, ctype, cache="no-cache"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _file(self, root, rel):
+        path = os.path.realpath(os.path.join(root, unquote(rel)))
+        if not path.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(path):
+            return self._send(404, b"Not found", "text/plain")
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if path.endswith(".svg"):
+            ctype = "image/svg+xml"
+        elif path.endswith(".js"):
+            ctype = "text/javascript; charset=utf-8"
+        elif path.endswith((".css", ".html")):
+            ctype += "; charset=utf-8"
+        with open(path, "rb") as f:
+            self._send(200, f.read(), ctype)
+
+    def _index(self):
+        """index.html with versioned asset links, so browsers (iPhone Safari especially)
+        always load the current app.js / style.css / i18n.js after an update."""
+        with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        for name in ("app.js", "style.css", "i18n.js"):
+            path = os.path.join(STATIC_DIR, name)
+            if os.path.exists(path):
+                v = int(os.path.getmtime(path))
+                html = html.replace(f"/static/{name}\"", f"/static/{name}?v={v}\"")
+        self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", cache="no-store")
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        path = url.path
+        if path in ("/", "/index.html"):
+            return self._index()
+        if path.startswith("/static/"):
+            return self._file(STATIC_DIR, path[len("/static/"):])
+        if path.startswith("/avatars/"):
+            return self._file(AVATAR_DIR, path[len("/avatars/"):])
+        if path == "/api/config":
+            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED,
+                               "hand_ranks": poker.HAND_RANKS,
+                               "bot_levels": [{"key": k, "name": d["name"], "desc": d["desc"]}
+                                              for k, d in bots.DIFFICULTIES.items()],
+                               "min_players": MIN_PLAYERS, "max_players": MAX_PLAYERS})
+        if path == "/api/state":
+            token = parse_qs(url.query).get("token", [""])[0]
+            return self._json(APP.state(token, self._ip()))
+        self._send(404, b"Not found", "text/plain")
+
+    def _ip(self):
+        # Test hook only: with POKER_TEST_FAKE_IP=1 set, a request can pretend to come from
+        # another computer (so automated tests can simulate remote players). Off by default.
+        if os.environ.get("POKER_TEST_FAKE_IP") == "1" and self.headers.get("X-Fake-IP"):
+            return self.headers["X-Fake-IP"]
+        return self.client_address[0]
+
+    def do_POST(self):
+        ip = self._ip()
+        routes = {"/api/join": lambda d: APP.join(d, ip),
+                  "/api/leave": APP.leave,
+                  "/api/settings": lambda d: APP.update_settings(d, ip),
+                  "/api/start": lambda d: APP.start(d, ip),
+                  "/api/action": APP.action,
+                  "/api/quit": APP.quit_game,
+                  "/api/end": lambda d: APP.end_game(d, ip),
+                  "/api/add_bot": lambda d: APP.add_bot(d, ip),
+                  "/api/kick": lambda d: APP.kick(d, ip),
+                  "/api/transfer_host": lambda d: APP.transfer_host(d, ip),
+                  "/api/claim_host": lambda d: APP.claim_host(d, ip)}
+        fn = routes.get(urlparse(self.path).path)
+        if not fn:
+            return self._send(404, b"Not found", "text/plain")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            self._json(fn(data))
+        except ApiError as e:
+            self._json({"error": str(e), "code": e.code, "args": e.args_}, 400)
+        except json.JSONDecodeError:
+            self._json({"error": ERR_EN["bad_request"], "code": "bad_request", "args": {}}, 400)
+
+
+def ticker():
+    while True:
+        try:
+            APP.tick()
+        except Exception as e:  # never let the housekeeping thread die
+            print("tick error:", e)
+        time.sleep(0.5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Texas Hold'em LAN server")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default="0.0.0.0")
+    args = parser.parse_args()
+
+    httpd = None
+    for port in range(args.port, args.port + 20):
+        try:
+            httpd = ThreadingHTTPServer((args.host, port), Handler)
+            break
+        except OSError:
+            continue
+    if not httpd:
+        print(f"Could not open a port between {args.port} and {args.port + 19}")
+        sys.exit(1)
+    httpd.daemon_threads = True
+    port = httpd.server_address[1]
+    threading.Thread(target=ticker, daemon=True).start()
+
+    line = "=" * 60
+    print(line)
+    print("  TEXAS HOLD'EM POKER SERVER is running")
+    print(line)
+    print(f"  On this computer:      http://localhost:{port}")
+    ips = lan_ips()
+    if ips:
+        print(f"  From other computers:  http://{ips[0]}:{port}")
+    for ip in ips[1:]:
+        print(f"  (other network adapter) http://{ip}:{port}")
+    print(line)
+    print(f"  Avatars folder: {AVATAR_DIR}")
+    print("  Press Ctrl+C to stop the server.")
+    print(line, flush=True)
+    try:
+        httpd.serve_forever(poll_interval=0.3)
+    except KeyboardInterrupt:
+        print("\nShutting down... bye!")
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

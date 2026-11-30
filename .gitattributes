@@ -1,0 +1,15 @@
+# Normalise line endings for text files
+* text=auto
+
+# Windows batch files must keep CRLF or cmd.exe can misread them
+*.bat text eol=crlf
+
+# The bundled portable Python is stored exactly as downloaded
+python/** -text
+
+# Images
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary

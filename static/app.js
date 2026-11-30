@@ -1,0 +1,949 @@
+'use strict';
+/* Texas Hold'em client. All visible text goes through t() / helpers in i18n.js. */
+
+// ------------------------------------------------------------------ helpers
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+const SUIT = { s: '♠', h: '♥', d: '♦', c: '♣' };
+const avatarUrl = (a) => (a ? '/avatars/' + encodeURIComponent(a) : '');
+
+let TOKEN = store.get('poker_token');
+let CONFIG = null;
+let STATE = null;
+let joinAvatar = null;
+let profileAvatar = null;
+let logExpanded = false;
+let dismissedResult = null;
+let busy = false;
+let botPickSlot = null;     // lobby slot where the manager is choosing a bot difficulty
+let transferMode = false;   // "Transfer Host" picking mode
+let transferTarget = null;  // player clicked while picking
+const sigs = {};
+
+// Re-render a section only when its data actually changed (keeps inputs/sliders stable).
+function changed(key, value) {
+  const s = JSON.stringify([LANG, value]);
+  if (sigs[key] === s) return false;
+  sigs[key] = s;
+  return true;
+}
+
+async function api(path, body) {
+  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({ error: 'Server error' }));
+  if (!res.ok || data.error) {
+    const err = new Error(data.error || 'Request failed');
+    err.code = data.code;
+    err.args = data.args;
+    throw err;
+  }
+  return data;
+}
+
+let toastTimer = null;
+function toast(msg, good = false) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast' + (good ? ' good' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+const toastErr = (e) => toast(errText(e));
+
+function cardHTML(code, cls = '') {
+  if (!code || code === 'XX') return `<div class="card back ${cls}"></div>`;
+  const r = code[0] === 'T' ? '10' : code[0];
+  const s = code[1];
+  const red = s === 'h' || s === 'd' ? 'red' : '';
+  return `<div class="card ${red} ${cls}" data-card="${code}"><span class="cr">${r}<i>${SUIT[s]}</i></span><span class="cs">${SUIT[s]}</span></div>`;
+}
+
+// highlight class for a card given a best-hand object
+function hl(code, best) {
+  if (!best || !code || code === 'XX') return '';
+  if (best.core.includes(code)) return 'hl-core';
+  if (best.cards.includes(code)) return 'hl-kick';
+  return 'dim';
+}
+
+function showScreen(name) {
+  const was = document.body.dataset.screen;
+  for (const s of ['join', 'lobby', 'game']) $('screen-' + s).classList.toggle('hidden', s !== name);
+  document.body.dataset.screen = name;
+  if (name === 'game' && was !== 'game') applyScale();
+}
+
+function avatarGrid(el, selected, onPick) {
+  const list = CONFIG.avatars;
+  if (!list.length) {
+    el.innerHTML = `<div class="hint">${esc(t('join.no_avatars'))}</div>`;
+    return;
+  }
+  el.innerHTML = list.map((a) => `<button type="button" class="avatar-opt ${a === selected ? 'sel' : ''}" data-a="${esc(a)}"><img src="${avatarUrl(a)}" alt=""></button>`).join('');
+  el.querySelectorAll('.avatar-opt').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('.avatar-opt').forEach((x) => x.classList.remove('sel'));
+    b.classList.add('sel');
+    onPick(b.dataset.a);
+  }));
+}
+
+// ------------------------------------------------------------------ how to play
+// text may contain <b>…</b>; everything else is escaped
+const richText = (s) => esc(s).replace(/&lt;(\/?)b&gt;/g, '<$1b>');
+
+function renderHowto() {
+  const H = HOWTO[LANG] || HOWTO.en;
+  $('howto-body').innerHTML = H.sections.map(([title, body]) => {
+    let inner;
+    if (body === 'RANKINGS') {
+      inner = `<div class="howto-ranks">${(CONFIG ? CONFIG.hand_ranks : []).map((h, i) => `
+        <div class="howto-rank"><span class="rank-no">${i + 1}</span>
+          <span class="howto-rank-name"><b>${esc(rankName(h.key))}</b><small>${esc(t('handdesc.' + h.key))}</small></span>
+          <span class="rank-ex">${h.example.map((c) => `<span class="mini ${c[1] === 'h' || c[1] === 'd' ? 'red' : ''}">${c[0] === 'T' ? '10' : c[0]}${SUIT[c[1]]}</span>`).join('')}</span>
+        </div>`).join('')}</div>`;
+    } else {
+      inner = `<ul>${body.map((p) => `<li>${richText(p)}</li>`).join('')}</ul>`;
+    }
+    return `<section class="howto-sec"><h3>${esc(title)}</h3>${inner}</section>`;
+  }).join('');
+}
+function openHowto() {
+  renderHowto();
+  $('howto-modal').classList.remove('hidden');
+  $('howto-body').scrollTop = 0;
+}
+const closeHowto = () => $('howto-modal').classList.add('hidden');
+
+// ------------------------------------------------------------------ language
+function applyLanguage(lang) {
+  if (lang) setLang(lang);
+  applyStaticI18n();
+  if (!$('howto-modal').classList.contains('hidden')) renderHowto();
+  document.querySelectorAll('.lang-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === LANG));
+  if (CONFIG) buildRanksPanel();
+  for (const k of Object.keys(sigs)) delete sigs[k]; // re-render everything in the new language
+  if (STATE) render();
+}
+
+// ------------------------------------------------------------------ init + polling
+async function init() {
+  document.querySelectorAll('[data-flag]').forEach((el) => { el.innerHTML = FLAGS[el.dataset.flag]; });
+  document.querySelectorAll('.lang-btn').forEach((b) => b.addEventListener('click', () => applyLanguage(b.dataset.lang)));
+  applyLanguage();
+  try {
+    CONFIG = await api('/api/config');
+  } catch (e) {
+    document.body.innerHTML = `<p style="padding:2em">${esc(t('conn.none'))}</p>`;
+    return;
+  }
+  const lastAvatar = store.get('poker_avatar');
+  joinAvatar = CONFIG.avatars.includes(lastAvatar) ? lastAvatar : CONFIG.avatars[Math.floor(Math.random() * CONFIG.avatars.length)];
+  $('join-name').value = store.get('poker_name') || '';
+  avatarGrid($('avatar-grid'), joinAvatar, (a) => { joinAvatar = a; });
+  buildRanksPanel();
+  bindEvents();
+  poll();
+}
+
+let failures = 0;
+async function poll() {
+  try {
+    STATE = await api('/api/state?token=' + encodeURIComponent(TOKEN || ''));
+    failures = 0;
+    render();
+  } catch (e) {
+    if (++failures === 3) toast(t('conn.lost'));
+  } finally {
+    setTimeout(poll, 350);
+  }
+}
+
+function render() {
+  if (STATE.kicked) $('kicked-modal').classList.remove('hidden');
+  if (!STATE.you) {
+    if (TOKEN) { TOKEN = null; store.set('poker_token', null); }
+    showScreen('join');
+    return;
+  }
+  if (STATE.phase === 'game') {
+    showScreen('game');
+    renderGame();
+  } else {
+    showScreen('lobby');
+    renderLobby();
+  }
+}
+
+// ------------------------------------------------------------------ events
+function bindEvents() {
+  const doJoin = async () => {
+    const name = $('join-name').value.trim();
+    if (!name) { $('join-error').textContent = t('join.need_name'); return; }
+    try {
+      const r = await api('/api/join', { name, avatar: joinAvatar });
+      TOKEN = r.token;
+      store.set('poker_token', TOKEN);
+      store.set('poker_name', name);
+      store.set('poker_avatar', joinAvatar);
+      $('join-error').textContent = '';
+    } catch (e) { $('join-error').textContent = errText(e); }
+  };
+  $('join-btn').addEventListener('click', doJoin);
+  $('howto-btn').addEventListener('click', openHowto);
+  $('howto-x').addEventListener('click', closeHowto);
+  $('howto-ok').addEventListener('click', closeHowto);
+  $('howto-modal').addEventListener('click', (e) => { if (e.target === $('howto-modal')) closeHowto(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHowto(); });
+  $('join-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin(); });
+
+  $('leave-btn').addEventListener('click', async () => {
+    try { await api('/api/leave', { token: TOKEN }); } catch (e) { /* ignore */ }
+    TOKEN = null;
+    store.set('poker_token', null);
+  });
+
+  // profile editing
+  $('edit-profile-btn').addEventListener('click', () => {
+    profileAvatar = STATE.you.avatar;
+    $('profile-name').value = STATE.you.name;
+    avatarGrid($('profile-avatars'), profileAvatar, (a) => { profileAvatar = a; });
+    $('profile-modal').classList.remove('hidden');
+  });
+  $('profile-cancel').addEventListener('click', () => $('profile-modal').classList.add('hidden'));
+  $('profile-save').addEventListener('click', async () => {
+    try {
+      const name = $('profile-name').value.trim();
+      await api('/api/join', { token: TOKEN, name, avatar: profileAvatar });
+      store.set('poker_name', name);
+      store.set('poker_avatar', profileAvatar);
+      $('profile-modal').classList.add('hidden');
+    } catch (e) { toastErr(e); }
+  });
+  $('kicked-ok').addEventListener('click', () => $('kicked-modal').classList.add('hidden'));
+
+  // Fullscreen + landscape lock for phones/tablets (where the browser supports it)
+  const fsSupported = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  document.querySelectorAll('.fs-btn').forEach((b) => {
+    if (fsSupported && touch) b.classList.remove('hidden');
+    b.addEventListener('click', toggleFullscreen);
+  });
+
+  // settings (host)
+  for (const id of ['set-chips', 'set-sb', 'set-bb']) {
+    $(id).addEventListener('change', () => sendSettings(+$('set-chips').value, +$('set-sb').value, +$('set-bb').value));
+    $(id).addEventListener('input', updateDepthNote);
+  }
+  $('start-btn').addEventListener('click', () => api('/api/start', { token: TOKEN }).catch(toastErr));
+
+  // host transfer
+  $('transfer-host-btn').addEventListener('click', () => { transferMode = !transferMode; transferTarget = null; renderLobby(); });
+  $('transfer-cancel').addEventListener('click', () => { transferMode = false; transferTarget = null; renderLobby(); });
+  $('claim-host-btn').addEventListener('click', () => api('/api/claim_host', { token: TOKEN }).catch(toastErr));
+
+  // match / game
+  const returnAll = () => {
+    if (!confirm(t('game.return_confirm'))) return;
+    api('/api/end', { token: TOKEN }).catch(toastErr);
+  };
+  $('return-all-btn').addEventListener('click', returnAll);
+  $('match-return-btn').addEventListener('click', returnAll);
+  $('quit-game-btn').addEventListener('click', () => {
+    if (!confirm(t('game.quit_confirm'))) return;
+    api('/api/quit', { token: TOKEN }).catch(toastErr);
+  });
+  $('log-toggle').addEventListener('click', () => {
+    logExpanded = !logExpanded;
+    sigs.log = null;
+    renderLog();
+  });
+}
+
+const compactMQ = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
+
+// ---- Dynamic scaling --------------------------------------------------------------
+// The game screen is laid out on a fixed-height virtual canvas and scaled to the real
+// screen, so every phone / monitor shows the same layout - just bigger or smaller.
+// The canvas width follows the screen's aspect ratio (no black bars).
+//   phones (landscape)  : canvas 360 px tall, at least 760 px wide
+//   computers           : canvas 850 px tall, at least 1500 px wide
+//   narrow windows <=900: not scaled (they use their own stacked layout)
+const DESIGN = { phone: { h: 360, w: 760 }, desktop: { h: 850, w: 1500 } };
+let SCALE = 1;
+function applyScale() {
+  const el = $('screen-game');
+  const W = window.innerWidth, H = window.innerHeight;
+  let s = 1;
+  if (compactMQ.matches) s = Math.min(H / DESIGN.phone.h, W / DESIGN.phone.w);
+  else if (W > 900) s = Math.min(H / DESIGN.desktop.h, W / DESIGN.desktop.w);
+  s = Math.max(0.5, Math.min(2.5, s));
+  SCALE = s;
+  if (Math.abs(s - 1) < 0.01) {
+    el.style.cssText = '';
+  } else {
+    el.style.cssText = `right:auto;bottom:auto;width:${W / s}px;height:${H / s}px;transform:scale(${s});transform-origin:0 0;`;
+  }
+  document.documentElement.style.setProperty('--ui-scale', s);
+}
+
+// End the table exactly where the action bar begins, whatever the device's safe-area
+// insets (iPhone home indicator), browser zoom or font sizes are. Uses layout (unscaled)
+// sizes so it works inside the scaled canvas.
+let barMax = 0;
+function fitTable() {
+  const area = $('table-area'), bar = $('action-bar'), screen = $('screen-game');
+  if (!bar.offsetHeight) return; // game screen not visible
+  // only grows, so the table doesn't jump every turn; start from a typical "your turn" height
+  barMax = Math.max(barMax, bar.offsetHeight, compactMQ.matches ? 74 : 150);
+  const below = screen.clientHeight - (bar.offsetTop + bar.offsetHeight); // inset + margin under the bar
+  // desktop seats have their status label underneath, so leave a bit more room there
+  const bottom = Math.round(below + barMax + (compactMQ.matches ? 4 : 26)) + 'px';
+  if (area.style.bottom !== bottom) {
+    area.style.bottom = bottom;
+    placePot(); // seats moved with the table, so re-check where the pot fits
+  }
+}
+function relayout() {
+  barMax = 0;
+  applyScale();
+  fitTable();
+  sigs.seats = null; // seat layout depends on the screen mode
+}
+if (window.ResizeObserver) new ResizeObserver(fitTable).observe(document.getElementById('action-bar'));
+window.addEventListener('resize', relayout);
+window.addEventListener('orientationchange', () => setTimeout(relayout, 300));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', relayout);
+
+// Put the pot label next to the community cards wherever it touches nothing:
+// try each spot around the cards in order of preference and keep the first free one.
+// If every spot is covered (very crowded table on a small screen), show the pot in
+// the top bar instead, where nothing can overlap it.
+// The dealer's deck sits beside the community cards on whichever side is free of seats.
+function placeDeck() {
+  const deck = $('deck');
+  if (!deck.offsetParent) return;
+  const avoid = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags')]
+    .map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+  const PAD = 4;
+  for (const pos of ['right', 'left', 'top', 'bottom']) {
+    deck.className = 'deck pos-' + pos;
+    const r = deck.getBoundingClientRect();
+    const bottom = r.bottom + 14; // include the "DEALER" label under the deck
+    if (!avoid.some((b) => r.left < b.right + PAD && r.right > b.left - PAD && r.top < b.bottom + PAD && bottom > b.top - PAD)) return;
+  }
+  deck.className = 'deck pos-right';
+}
+
+function placePot() {
+  placeDeck(); // the pot then avoids the deck as well
+  const pot = $('pot'), topPot = $('top-pot');
+  if (!pot.textContent.trim() || !pot.offsetParent) { topPot.classList.add('hidden'); return; }
+  const avoid = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags, #deck')]
+    .map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+  const order = compactMQ.matches
+    ? ['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
+    : ['top', 'top-left', 'top-right', 'left', 'right', 'bottom', 'bottom-left', 'bottom-right'];
+  const PAD = 4;
+  for (const pos of order) {
+    pot.className = 'pot pos-' + pos;
+    const r = pot.getBoundingClientRect();
+    const hit = avoid.some((b) => r.left < b.right + PAD && r.right > b.left - PAD &&
+                                  r.top < b.bottom + PAD && r.bottom > b.top - PAD);
+    if (!hit) { topPot.classList.add('hidden'); return; } // free spot found - keep it
+  }
+  pot.className = 'pot pos-top off-table';
+  topPot.innerHTML = pot.innerHTML;
+  topPot.classList.remove('hidden');
+}
+
+async function toggleFullscreen() {
+  const d = document, el = d.documentElement;
+  try {
+    if (d.fullscreenElement || d.webkitFullscreenElement) {
+      await (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+      return;
+    }
+    await (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
+  } catch (e) { /* not supported (e.g. iPhone Safari) - the user can still rotate manually */ }
+}
+
+async function sendSettings(chips, sb, bb) {
+  try {
+    await api('/api/settings', { token: TOKEN, chips, sb, bb });
+  } catch (e) {
+    toastErr(e);
+    sigs.settings = null; // restore server values on next poll
+  }
+}
+
+function updateDepthNote() {
+  const chips = +$('set-chips').value, bb = +$('set-bb').value;
+  $('depth-note').textContent = chips && bb ? t('set.depth', { chips: fmt(chips), bbs: fmt(Math.floor(chips / bb)) }) : '';
+}
+
+// ------------------------------------------------------------------ lobby
+function canBeHost(p) {
+  return !p.bot && !p.server_pc && !p.is_host && p.online;
+}
+
+function renderLobby() {
+  const L = STATE.lobby, you = STATE.you, isHost = you.is_host;
+  const canManage = you.can_manage;
+  const running = STATE.game_running;
+  if (!canManage || running) { transferMode = false; transferTarget = null; }
+
+  if (changed('lobbyMe', you)) {
+    $('lobby-me').innerHTML = `<img src="${avatarUrl(you.avatar)}" alt=""><span>${esc(you.name)}</span>${isHost ? `<b class="host-badge">${esc(t('lobby.host'))}</b>` : ''}`;
+  }
+
+  // host buttons
+  const eligible = L.players.filter(canBeHost);
+  $('transfer-host-btn').classList.toggle('hidden', !canManage || running);
+  $('transfer-host-btn').classList.toggle('active', transferMode);
+  $('claim-host-btn').classList.toggle('hidden', !(you.server_pc && !isHost));
+  $('transfer-bar').classList.toggle('hidden', !transferMode);
+  if (transferMode) $('transfer-hint').textContent = eligible.length ? t('host.pick_hint') : t('host.no_one');
+
+  if (changed('players', [L.players, you.id, canManage, botPickSlot, running, transferMode, transferTarget])) {
+    $('slot-count').textContent = `${L.players.length} / ${L.max}`;
+    let html = L.players.map((p, i) => {
+      const pickable = transferMode && canBeHost(p);
+      const rowCls = ['player-row', p.id === you.id ? 'is-me' : '', p.online ? '' : 'offline', p.bot ? 'is-bot' : '',
+        transferMode ? (pickable ? 'pickable' : 'unpickable') : '', transferTarget === p.id ? 'picked' : ''].join(' ');
+      const ip = p.bot ? '🤖 ' + esc(t('lobby.bot_ip', { level: t('bot.' + p.bot) }))
+        : 'IP ' + esc(p.ip) + (p.server_pc ? ' ' + esc(t('lobby.server_pc')) : '');
+      let right = '';
+      if (transferMode && transferTarget === p.id) {
+        right = `<button class="btn tiny primary set-host-btn" data-id="${p.id}">${esc(t('host.set'))}</button>`;
+      } else if (!transferMode && canManage && !running && p.id !== you.id) {
+        right = `<button class="btn tiny ghost kick-btn" data-id="${p.id}" data-bot="${p.bot ? 1 : ''}" data-name="${esc(p.name)}" title="${esc(t(p.bot ? 'lobby.remove_bot' : 'lobby.kick'))}">✕</button>`;
+      }
+      const status = running && p.quit ? t('lobby.quit_tag') : running && p.in_game ? t('lobby.in_match')
+        : p.online ? t('lobby.ready') : t('lobby.offline');
+      return `
+      <div class="${rowCls}" data-id="${p.id}" ${transferMode && !pickable ? `title="${esc(t('host.not_eligible'))}"` : ''}>
+        <div class="slot-no">${i + 1}</div>
+        <img class="pl-avatar" src="${avatarUrl(p.avatar)}" alt="">
+        <div class="pl-main">
+          <div class="pl-name">${esc(p.name)}${p.id === you.id ? ` <small>${esc(t('lobby.you'))}</small>` : ''}${p.is_host ? ` <b class="host-badge">${esc(t('lobby.host'))}</b>` : ''}${p.bot ? ` <b class="bot-tag ${p.bot}">BOT</b>` : ''}</div>
+          <div class="pl-ip">${ip}</div>
+        </div>
+        ${right}
+        <div class="pl-status"><span class="dot ${p.online ? 'on' : ''}"></span>${esc(status)}</div>
+      </div>`;
+    }).join('');
+    for (let i = L.players.length; i < L.max; i++) {
+      let inner = `<div class="pl-empty">${esc(t('lobby.open_seat'))}</div>`;
+      if (canManage && !running && !transferMode && botPickSlot === i) {
+        inner = `<div class="bot-pick"><span class="pl-empty">${esc(t('lobby.bot_level'))}</span>
+          ${CONFIG.bot_levels.map((b) => `<button class="btn tiny bot-level ${b.key}" data-level="${b.key}" title="${esc(t('botdesc.' + b.key))}">${esc(t('bot.' + b.key))}</button>`).join('')}
+          <button class="btn tiny ghost" data-cancel="1">${esc(t('lobby.cancel'))}</button></div>`;
+      } else if (canManage && !running && !transferMode) {
+        inner += `<button class="btn tiny add-bot" data-slot="${i}">${esc(t('lobby.add_bot'))}</button>`;
+      }
+      html += `<div class="player-row empty ${transferMode ? 'unpickable' : ''}"><div class="slot-no">${i + 1}</div>${inner}</div>`;
+    }
+    const list = $('player-list');
+    list.innerHTML = html;
+    list.querySelectorAll('.add-bot').forEach((b) => b.addEventListener('click', () => { botPickSlot = +b.dataset.slot; renderLobby(); }));
+    list.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => { botPickSlot = null; renderLobby(); }));
+    list.querySelectorAll('.bot-level').forEach((b) => b.addEventListener('click', async () => {
+      botPickSlot = null;
+      try { await api('/api/add_bot', { token: TOKEN, difficulty: b.dataset.level }); } catch (e) { toastErr(e); }
+      renderLobby();
+    }));
+    list.querySelectorAll('.kick-btn').forEach((b) => b.addEventListener('click', () => {
+      if (!b.dataset.bot && !confirm(t('lobby.kick_confirm', { name: b.dataset.name }))) return;
+      api('/api/kick', { token: TOKEN, id: b.dataset.id }).catch(toastErr);
+    }));
+    list.querySelectorAll('.player-row.pickable').forEach((row) => row.addEventListener('click', (e) => {
+      if (e.target.closest('.set-host-btn')) return;
+      transferTarget = row.dataset.id;
+      renderLobby();
+    }));
+    list.querySelectorAll('.set-host-btn').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        await api('/api/transfer_host', { token: TOKEN, id: b.dataset.id });
+        transferMode = false;
+        transferTarget = null;
+      } catch (e) { toastErr(e); }
+      renderLobby();
+    }));
+  }
+
+  // match in progress (players who quit or joined late wait here)
+  $('match-panel').classList.toggle('hidden', !running);
+  $('settings-panel').classList.toggle('hidden', running);
+  if (running) renderMatchPanel(you, canManage);
+  else renderSettings(L, canManage);
+}
+
+function renderMatchPanel(you, canManage) {
+  const m = STATE.match;
+  if (!changed('match', [m, you.quit, canManage])) return;
+  $('match-hand').textContent = m ? t('match.hand', { n: m.hand_no }) : '';
+  $('match-note').textContent = you.quit ? t('match.you_quit') : t('match.watching');
+  $('match-return-btn').classList.toggle('hidden', !canManage);
+  $('match-list').innerHTML = (m ? m.seats : []).map((s) => `
+    <div class="match-row ${s.status}">
+      <img class="pl-avatar" src="${avatarUrl(s.avatar)}" alt="">
+      <div class="pl-main">
+        <div class="pl-name">${esc(s.name)}${s.bot ? ` <b class="bot-tag ${s.bot}">BOT</b>` : ''}</div>
+        <div class="pl-ip"><span class="chip-icon"></span> ${fmt(s.chips)}</div>
+      </div>
+      <span class="match-status ${s.status}">${esc(t('match.' + s.status))}</span>
+    </div>`).join('');
+}
+
+function renderSettings(L, canManage) {
+  if (changed('settings', [L.settings, canManage])) {
+    const st = L.settings;
+    for (const [id, v] of [['set-chips', st.chips], ['set-sb', st.sb], ['set-bb', st.bb]]) {
+      const el = $(id);
+      el.disabled = !canManage;
+      if (document.activeElement !== el) el.value = v;
+    }
+    $('settings-note').textContent = canManage ? t('set.note_host') : t('set.note_guest');
+    updateDepthNote();
+    $('reco-list').innerHTML = CONFIG.recommended.map((r, i) => {
+      const active = r.chips === st.chips && r.sb === st.sb && r.bb === st.bb;
+      return `<button class="reco-item ${active ? 'active' : ''}" data-i="${i}" ${canManage ? '' : 'disabled'}>
+        <div class="reco-top"><span class="reco-name">${esc(t('reco.' + r.key))}</span><span class="reco-chips">${fmt(r.chips)}</span></div>
+        <div class="reco-sub"><span>${esc(t('reconote.' + r.key))}</span><span>${esc(t('set.reco_blinds', { sb: r.sb, bb: r.bb, bbs: fmt(r.chips / r.bb) }))}</span></div>
+      </button>`;
+    }).join('') + (canManage ? `<div class="hint">${esc(t('set.reco_click'))}</div>` : '');
+    $('reco-list').querySelectorAll('.reco-item').forEach((b) => b.addEventListener('click', () => {
+      const r = CONFIG.recommended[+b.dataset.i];
+      sendSettings(r.chips, r.sb, r.bb);
+    }));
+  }
+
+  const online = L.players.filter((p) => p.online).length;
+  const host = L.players.find((p) => p.is_host);
+  $('start-btn').disabled = !(canManage && online >= L.min);
+  $('start-btn').classList.toggle('hidden', !canManage);
+  $('start-note').textContent = !canManage
+    ? t('set.wait_host', { name: host ? host.name : '?' })
+    : online < L.min ? t('set.need', { min: L.min }) : t('set.ready', { n: online });
+}
+
+// ------------------------------------------------------------------ game
+function buildRanksPanel() {
+  $('ranks-list').innerHTML = CONFIG.hand_ranks.map((h, i) => `
+    <div class="rank-row" data-key="${h.key}" title="${esc(t('handdesc.' + h.key))}">
+      <span class="rank-no">${i + 1}</span>
+      <span class="rank-name">${esc(rankName(h.key))}</span>
+      <span class="rank-ex">${h.example.map((c) => `<span class="mini ${c[1] === 'h' || c[1] === 'd' ? 'red' : ''}">${c[0] === 'T' ? '10' : c[0]}${SUIT[c[1]]}</span>`).join('')}</span>
+    </div>`).join('');
+  sigs.ranksHl = null;
+}
+
+function renderGame() {
+  const g = STATE.game, you = STATE.you;
+  const mySeat = g.seats.find((s) => s.id === you.id);
+
+  $('hand-info').textContent = t('game.hand', { n: g.hand_no });
+  $('blind-info').textContent = t('game.blinds', { sb: fmt(g.sb), bb: fmt(g.bb) });
+  $('stage-info').textContent = stageName(g.stage);
+  $('me-info').innerHTML = mySeat
+    ? (mySeat.busted ? esc(t('game.you_out')) : t('game.you_chips', { chips: fmt(mySeat.chips) }))
+    : esc(t('game.spectating'));
+  $('return-all-btn').classList.toggle('hidden', !you.can_manage);
+
+  // which best hand to highlight on the table
+  const res = g.result;
+  const showdown = res && res.type === 'showdown' && (g.stage === 'hand_over' || g.stage === 'game_over');
+  const tableBest = showdown ? res.hands[0] : g.my_best;
+
+  const seatsRedrawn = renderSeats(g, you, mySeat, tableBest, showdown);
+  const newDeal = planHoleDeal(g);
+  if (seatsRedrawn || newDeal) applyHoleDeal();
+  revealFlip(g, you);
+  stageBanner(g);
+
+  if (changed('board', [g.community, tableBest, g.pot, g.stage])) {
+    // Update the 5 slots in place: only a slot whose card changed is rebuilt, so a card
+    // that is still flying in from the deck isn't interrupted by a highlight/pot update.
+    const box = $('community');
+    if (box.children.length !== 5) box.innerHTML = '<div class="card slot" data-card=""></div>'.repeat(5);
+    for (let i = 0; i < 5; i++) {
+      const c = g.community[i] || '';
+      const el = box.children[i];
+      if ((el.dataset.card || '') !== c) {
+        el.outerHTML = c ? cardHTML(c, hl(c, tableBest)) : '<div class="card slot" data-card=""></div>';
+      } else if (c) {
+        const flying = el.classList.contains('flying');
+        el.className = `card ${c[1] === 'h' || c[1] === 'd' ? 'red' : ''} ${hl(c, tableBest)}${flying ? ' flying' : ''}`;
+      }
+    }
+    $('pot').innerHTML = g.pot > 0 ? `<span class="chip-icon"></span>${esc(t('pot.label'))} <b>${fmt(g.pot)}</b>` : '';
+  }
+  dealBoard(g);
+
+  // centre message
+  let msg = '';
+  if (g.stage === 'hand_over' && res) {
+    msg = res.type === 'fold'
+      ? t('table.fold_win', { name: res.winner_name, amount: fmt(res.amount) })
+      : `${t('table.showdown')} ${res.pots.map((p) => p.winners.join(t('and')) + ' +' + fmt(p.amount)).join(' · ')}`;
+    if (g.next_hand_in != null) msg += t('table.next_in', { n: g.next_hand_in });
+  } else if (g.phase && g.phase.name === 'deal') {
+    msg = t('table.dealing');
+  } else if (g.phase && g.phase.name === 'reveal') {
+    msg = t('table.showdown');
+  } else if (g.phase && g.phase.name === 'banner') {
+    msg = '';
+  } else if (g.current_id) {
+    const cur = g.seats.find((s) => s.id === g.current_id);
+    msg = cur.id === you.id ? t('table.your_turn') : t('table.waiting', { name: cur.name });
+  }
+  $('table-msg').textContent = msg;
+
+  // compact (phone) layout shows the best hand in the top bar
+  $('top-best').innerHTML = g.my_best ? `${esc(t('game.best'))} <b>${esc(rankName(g.my_best.key))}</b> · ${esc(describeHand(g.my_best))}` : '';
+
+  renderActionBar(g, mySeat);
+  fitTable();
+  placePot();
+  renderLog();
+  renderRanksHighlight(g.my_best);
+  renderResult(g, showdown);
+  renderGameOver(g, you);
+}
+
+// ---- Hand timeline (driven by the server, identical on every screen) ----------------
+// The server runs each hand as a sequence of phases and tells every client which phase
+// is on and how far into it we are (ms_elapsed / ms_left):
+//   banner (PRE-FLOP)  -> deal "hole"  (dealer throws the hole cards)   -> betting
+//   banner (FLOP/TURN/RIVER) -> deal "board" (dealer places the card(s)) -> betting
+//   banner (SHOWDOWN)  -> reveal (other players' cards flip up) -> result 2 s after the flip
+// Nobody can act during a phase. Animations here use the same timings as poker.py
+// (Table.DEAL_GAP/DEAL_FLIGHT, BOARD_GAP/BOARD_FLIGHT) and start from the elapsed time,
+// so all players see the same moment even if their screens refresh at different times.
+// The animations always play (they are part of the game), even with reduced motion.
+const HOLE_GAP = 110, HOLE_FLIGHT = 380, HOLE_STEPS = 5;     // dealer -> players
+const BOARD_GAP = 320, BOARD_FLIGHT = 750, BOARD_STEPS = 7;  // dealer -> table
+let bannerPhaseId = null, holePhaseId = null, boardPhaseId = null, revealPhaseId = null;
+let holeDeal = null; // { start, list: [{ id, r, k }] } while hole cards are flying
+
+const deckTop = () => $('deck').querySelector('.card:last-of-type').getBoundingClientRect();
+
+function flyFromDeck(c, dr, { delay, duration, steps, tilt, scale }) {
+  if (!c || !c.animate) return;
+  const cr = c.getBoundingClientRect();
+  // screen pixels -> pixels inside the scaled game canvas
+  const dx = (dr.left + dr.width / 2 - (cr.left + cr.width / 2)) / SCALE;
+  const dy = (dr.top + dr.height / 2 - (cr.top + cr.height / 2)) / SCALE;
+  c.classList.add('flying'); // shows the card's back until it lands, then it "flips"
+  c.animate([
+    { transform: `translate(${dx}px, ${dy}px) rotate(${tilt}deg) scale(${scale})` },
+    { transform: 'translate(0, 0) rotate(0deg) scale(1)' },
+  ], { duration, delay, easing: `steps(${steps}, end)`, fill: 'backwards' })
+    .finished.then(() => c.classList.remove('flying'), () => c.classList.remove('flying'));
+}
+
+// 1) Stage banner: shown for exactly the time the server's banner phase has left
+function stageBanner(g) {
+  const p = g.phase;
+  if (!p || p.name !== 'banner' || p.id === bannerPhaseId) return;
+  bannerPhaseId = p.id;
+  if (p.ms_left < 250) return;
+  const el = $('stage-banner');
+  el.innerHTML = `<div class="sb-title"><span class="sb-suit">♠</span>${esc(t('banner.' + p.stage))}<span class="sb-suit red">♥</span></div>` +
+    `<div class="sb-sub">${esc(t('banner.' + p.stage + '_sub', { n: g.hand_no }))}</div>`;
+  el.className = 'stage-banner ' + p.stage;
+  el.style.animationDuration = p.ms_left + 'ms';
+  void el.offsetWidth; // restart the animation
+  el.classList.add('show');
+}
+
+// 2) Hole cards: one at a time, clockwise from the player on the dealer's left
+//    (heads-up: big blind first, dealer last), then a second round.
+function planHoleDeal(g) {
+  const p = g.phase;
+  if (!p || p.name !== 'deal' || p.kind !== 'hole' || p.id === holePhaseId) return false;
+  holePhaseId = p.id;
+  const n = g.seats.length;
+  const d = g.seats.findIndex((s) => s.is_dealer);
+  const order = [];
+  for (let k = 1; k <= n; k++) {
+    const s = g.seats[(d + k) % n];
+    if (s.in_hand && s.cards.length) order.push(s.id);
+  }
+  const list = [];
+  for (const r of [0, 1]) order.forEach((id) => list.push({ id, r, k: list.length }));
+  holeDeal = { start: performance.now() - p.ms_elapsed, list };
+  return true;
+}
+
+// (Re)start the flights on the current seat elements. Timing is measured from one start
+// time, so a seat redrawn mid-deal continues exactly where its card was.
+function applyHoleDeal() {
+  if (!holeDeal) return;
+  const now = performance.now();
+  if (now > holeDeal.start + (holeDeal.list.length - 1) * HOLE_GAP + HOLE_FLIGHT) { holeDeal = null; return; }
+  const dr = deckTop();
+  for (const { id, r, k } of holeDeal.list) {
+    const delay = holeDeal.start + k * HOLE_GAP - now;
+    if (delay + HOLE_FLIGHT <= 0) continue; // this card already arrived
+    const seat = document.querySelector(`#seats .seat[data-id="${id}"]`);
+    const c = seat && seat.querySelectorAll('.seat-cards .card')[r];
+    flyFromDeck(c, dr, { delay, duration: HOLE_FLIGHT, steps: HOLE_STEPS, tilt: r ? 14 : -14, scale: 0.8 });
+  }
+}
+
+// 3) Table cards: the flop's 3 cards one after another, the turn / river one each
+function dealBoard(g) {
+  const p = g.phase;
+  if (!p || p.name !== 'deal' || p.kind !== 'board' || p.id === boardPhaseId) return;
+  boardPhaseId = p.id;
+  const len = g.community.length;
+  const count = p.stage === 'flop' ? 3 : 1;
+  const cards = $('community').children;
+  const dr = deckTop();
+  for (let j = 0; j < count; j++) {
+    const delay = j * BOARD_GAP - p.ms_elapsed;
+    if (delay + BOARD_FLIGHT <= 0) continue;
+    flyFromDeck(cards[len - count + j], dr, { delay, duration: BOARD_FLIGHT, steps: BOARD_STEPS, tilt: -12, scale: 1 });
+  }
+}
+
+// 4) Showdown: every other player's cards flip face up (choppy, a few frames)
+function revealFlip(g, you) {
+  const p = g.phase;
+  if (!p || p.name !== 'reveal' || p.id === revealPhaseId) return;
+  revealPhaseId = p.id;
+  if (p.ms_elapsed > 600) return; // joined late: cards are already face up
+  document.querySelectorAll(`#seats .seat:not(.me) .seat-cards .card:not(.back)`).forEach((c, i) => {
+    if (!c.animate) return;
+    // One animation: squeeze to nothing (showing the back), then open up showing the face.
+    // No fill mode, so nothing lingers afterwards - the card stays fully visible.
+    const delay = i * 40, FLIP = 440;
+    c.classList.add('flying'); // back first...
+    c.animate([
+      { transform: 'scaleX(1)' }, { transform: 'scaleX(0)', offset: 0.5 }, { transform: 'scaleX(1)' },
+    ], { duration: FLIP, delay, easing: 'steps(6, end)' });
+    setTimeout(() => c.classList.remove('flying'), delay + FLIP / 2); // ...then the face
+    // safety net: once the flip is over, make sure nothing at all is left on the card
+    setTimeout(() => { c.getAnimations().forEach((a) => a.cancel()); c.classList.remove('flying'); }, delay + FLIP + 60);
+  });
+}
+
+function renderSeats(g, you, mySeat, tableBest, showdown) {
+  const winners = (g.result && (g.stage === 'hand_over' || g.stage === 'game_over')) ? g.result.winners : [];
+  const wonBy = {};
+  if (showdown) g.result.hands.forEach((h) => { wonBy[h.id] = h.won; });
+  const compact = compactMQ.matches;
+  if (!changed('seats', [g.seats, tableBest, winners, g.my_best, compact])) return false;
+
+  const n = g.seats.length;
+  const myIdx = Math.max(0, g.seats.findIndex((s) => s.id === you.id));
+  const RX = compact ? 42 : 44, RY = compact ? 39 : 41;
+  // bet chips sit a fixed pixel distance from their seat, toward the table centre,
+  // so they clear the seat box + status label whatever the table size is
+  const OX = compact ? 96 : 118, OY = compact ? 42 : 84;
+  let html = '';
+  g.seats.forEach((s, i) => {
+    const k = (i - myIdx + n) % n;
+    const ang = (90 + (k * 360) / n) * (Math.PI / 180);
+    const x = 50 + RX * Math.cos(ang), y = 50 + RY * Math.sin(ang);
+    const betPos = `left:calc(${x}% - ${(OX * Math.cos(ang)).toFixed(1)}px);top:calc(${y}% - ${(OY * Math.sin(ang)).toFixed(1)}px)`;
+    const isMe = s.id === you.id;
+    const cls = ['seat', isMe ? 'me' : '', s.is_current ? 'current' : '', s.folded ? 'folded' : '',
+      s.all_in ? 'allin' : '', s.busted || s.quit ? 'busted' : '', winners.includes(s.id) ? 'winner' : '',
+      s.online ? '' : 'offline', y < 50 ? 'top' : '', x > 52 && !isMe ? 'right' : '',
+      // another player's cards are face up (showdown): show them big and in front
+      !isMe && s.cards.some((c) => c && c !== 'XX') ? 'revealed' : ''].join(' ');
+    const best = isMe && !showdown ? g.my_best : (showdown && winners.includes(s.id) ? g.result.hands.find((h) => h.id === s.id) : null);
+    const cards = s.cards.map((c) => cardHTML(c, (isMe ? 'big ' : '') + hl(c, best))).join('');
+    const badges = (s.is_dealer ? '<span class="badge dealer">D</span>' : '') +
+      (s.is_sb ? '<span class="badge sb">SB</span>' : '') + (s.is_bb ? '<span class="badge bb">BB</span>' : '');
+    let status = actionLabel(s.last_action);
+    const shown = showdown && g.result.hands.find((h) => h.id === s.id);
+    if (s.quit) status = t('seat.quit');
+    else if (s.busted) status = t('seat.out');
+    else if (wonBy[s.id] > 0 || (winners.includes(s.id) && !showdown)) status = t('seat.winner') + (wonBy[s.id] ? ' +' + fmt(wonBy[s.id]) : '');
+    else if (shown) status = rankName(shown.key);
+    html += `
+      <div class="${cls}" data-id="${s.id}" style="left:${x}%;top:${y}%">
+        <div class="seat-cards">${cards}</div>
+        <div class="seat-box">
+          <div class="avatar-wrap"><img src="${avatarUrl(s.avatar)}" alt="">${s.online ? '' : `<span class="off-tag">${esc(t('seat.offline'))}</span>`}</div>
+          <div class="seat-meta">
+            <div class="seat-name">${s.bot ? `<b class="bot-tag ${s.bot}" title="${esc(t('bot.' + s.bot))}">BOT</b> ` : ''}${esc(s.name)}${isMe ? ` <small>${esc(t('lobby.you'))}</small>` : ''}</div>
+            <div class="seat-chips"><span class="chip-icon"></span>${fmt(s.chips)}</div>
+          </div>
+          <div class="badges">${badges}</div>
+        </div>
+        ${isMe
+          ? (status || s.bet > 0 ? `<div class="me-tags">${status ? `<div class="seat-status">${esc(status)}</div>` : ''}${s.bet > 0 ? `<div class="bet me-bet"><span class="chip-icon"></span>${fmt(s.bet)}</div>` : ''}</div>` : '')
+          : (status ? `<div class="seat-status">${esc(status)}</div>` : '')}
+      </div>`;
+    // my own bet sits beside my seat box, so my (big) cards can never cover it
+    if (s.bet > 0 && !isMe) html += `<div class="bet" style="${betPos}"><span class="chip-icon"></span>${fmt(s.bet)}</div>`;
+  });
+  $('seats').innerHTML = html;
+  return true;
+}
+
+function bestLine(best) {
+  if (!best) return '';
+  return `<div class="best-line"><span class="best-label">${esc(t('bar.best'))}</span><b>${esc(rankName(best.key))}</b><span class="best-desc">${esc(describeHand(best))}</span></div>`;
+}
+
+function renderActionBar(g, mySeat) {
+  const a = g.actions;
+  const key = [a, g.current_id, g.stage, g.my_best && g.my_best.desc, g.spectating, !!mySeat, mySeat && mySeat.quit];
+  if (!changed('actions', key)) return;
+  busy = false;
+  const bar = $('action-bar');
+
+  if (!mySeat) {
+    bar.innerHTML = `<div class="wait">${esc(t('bar.joined_mid'))}</div>`;
+    return;
+  }
+  if (mySeat.busted) {
+    bar.innerHTML = `<div class="wait">${esc(t('bar.busted'))}</div>`;
+    return;
+  }
+  if (!a) {
+    let w = '';
+    if (mySeat.folded && g.stage !== 'hand_over') w = t('bar.folded');
+    else if (mySeat.all_in && g.stage !== 'hand_over') w = t('bar.all_in');
+    else if (g.current_id) w = t('table.waiting', { name: g.seats.find((s) => s.id === g.current_id).name });
+    bar.innerHTML = bestLine(g.my_best) + (w ? `<div class="wait">${esc(w)}</div>` : '');
+    return;
+  }
+
+  const callLbl = t(a.to_call >= mySeat.chips ? 'bar.call_allin' : 'bar.call', { n: fmt(a.to_call) });
+  const step = Math.max(1, g.sb);
+  bar.innerHTML = `
+    ${bestLine(g.my_best)}
+    <div class="your-turn">${esc(t('bar.your_turn'))} ${a.to_call > 0 ? `<span>${esc(t('bar.to_call', { n: fmt(a.to_call) }))}</span>` : ''}</div>
+    <div class="act-row">
+      <button class="btn act fold" data-act="fold">${esc(t('bar.fold'))}</button>
+      ${a.can_check ? `<button class="btn act check" data-act="check">${esc(t('bar.check'))}</button>` : ''}
+      ${a.can_call ? `<button class="btn act call" data-act="call">${esc(callLbl)}</button>` : ''}
+      ${a.can_raise ? '<button class="btn act raise" id="raise-btn" data-act="raise"></button>' : ''}
+      ${a.can_raise ? `<button class="btn act allin" data-act="allin">${esc(t('bar.allin', { n: fmt(a.max_to) }))}</button>` : ''}
+    </div>
+    ${a.can_raise && a.max_to > a.min_to ? `
+    <div class="raise-row">
+      <input type="range" id="raise-range" min="${a.min_to}" max="${a.max_to}" step="${step}" value="${a.min_to}">
+      <input type="number" id="raise-num" min="${a.min_to}" max="${a.max_to}" value="${a.min_to}">
+      <button class="btn tiny" data-q="min">${esc(t('bar.min'))}</button>
+      <button class="btn tiny" data-q="0.5">${esc(t('bar.half'))}</button>
+      <button class="btn tiny" data-q="0.75">${esc(t('bar.3q'))}</button>
+      <button class="btn tiny" data-q="1">${esc(t('bar.pot'))}</button>
+    </div>` : ''}`;
+
+  let raiseTo = a.min_to;
+  const clamp = (v) => Math.max(a.min_to, Math.min(a.max_to, Math.round(v)));
+  const setRaise = (v) => {
+    raiseTo = clamp(v);
+    if ($('raise-range')) $('raise-range').value = raiseTo;
+    if ($('raise-num') && document.activeElement !== $('raise-num')) $('raise-num').value = raiseTo;
+    const rb = $('raise-btn');
+    if (rb) rb.textContent = raiseTo >= a.max_to ? t('bar.allin', { n: fmt(a.max_to) }) : t(a.is_bet ? 'bar.bet' : 'bar.raise_to', { n: fmt(raiseTo) });
+  };
+  setRaise(a.min_to);
+  if ($('raise-range')) {
+    $('raise-range').addEventListener('input', (e) => setRaise(+e.target.value));
+    $('raise-num').addEventListener('input', (e) => setRaise(+e.target.value || a.min_to));
+    $('raise-num').addEventListener('blur', () => { $('raise-num').value = raiseTo; });
+    bar.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => {
+      const q = b.dataset.q;
+      if (q === 'min') return setRaise(a.min_to);
+      const potAfterCall = a.pot + a.to_call;
+      setRaise(a.current_bet + potAfterCall * +q);
+    }));
+  }
+  bar.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    if (busy) return;
+    let act = b.dataset.act, amount = 0;
+    if (act === 'raise') { amount = raiseTo; if (raiseTo >= a.max_to) act = 'allin'; }
+    busy = true;
+    bar.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+    try {
+      await api('/api/action', { token: TOKEN, action: act, amount });
+    } catch (e) {
+      toastErr(e);
+      sigs.actions = null;
+      busy = false;
+      renderActionBar(STATE.game, mySeat);
+    }
+  }));
+}
+
+function renderLog() {
+  const log = STATE.log;
+  const compact = compactMQ.matches;
+  if (!changed('log', [log.length, log.length && log[log.length - 1], logExpanded, compact])) return;
+  const panel = $('log-panel');
+  panel.classList.toggle('expanded', logExpanded);
+  $('log-toggle').textContent = logExpanded ? (compact ? '▼' : t('log.collapse')) : (compact ? `▲ ${log.length}` : t('log.expand', { n: log.length }));
+  const items = logExpanded ? log : log.slice(-4);
+  $('log-list').innerHTML = items.map((e) => {
+    const cls = e.k === 'hand_start' ? 'sep' : ['win_fold', 'win_pot', 'champion'].includes(e.k) ? 'win' : '';
+    return `<div class="log-item ${cls}"><span class="t">${e.t}</span>${esc(logText(e))}</div>`;
+  }).join('') || `<div class="log-item muted">${esc(t('log.empty'))}</div>`;
+  const list = $('log-list');
+  list.scrollTop = list.scrollHeight;
+}
+
+function renderRanksHighlight(best) {
+  if (!changed('ranksHl', best && best.key)) return;
+  document.querySelectorAll('#ranks-list .rank-row').forEach((r) => r.classList.toggle('hit', !!best && r.dataset.key === best.key));
+}
+
+function renderResult(g, showdown) {
+  const panel = $('result-panel');
+  const res = g.result;
+  const show = showdown && dismissedResult !== res.hand_no && g.stage !== 'game_over';
+  if (!changed('result', [show, res, g.next_hand_in])) return;
+  panel.classList.toggle('hidden', !show);
+  if (!show) return;
+  const rows = res.hands.map((h) => `
+    <div class="rp-row ${h.won > 0 ? 'won' : ''}">
+      <img class="rp-av" src="${avatarUrl(h.avatar)}" alt="">
+      <div class="rp-name">${esc(h.name)}${h.won > 0 ? `<span class="won-amt">+${fmt(h.won)}</span>` : ''}</div>
+      <div class="rp-cards"><small>${esc(t('res.hole'))}</small>${h.hole.map((c) => cardHTML(c, 'sm ' + hl(c, h))).join('')}</div>
+      <div class="rp-cards"><small>${esc(t('res.best5'))}</small>${h.cards.map((c) => cardHTML(c, 'sm ' + (h.core.includes(c) ? 'hl-core' : 'hl-kick'))).join('')}</div>
+      <div class="rp-rank"><b>#${h.rank_index + 1} ${esc(rankName(h.key))}</b><span>${esc(describeHand(h))}</span><span class="val">${esc(t('res.value', { n: h.value }))}</span></div>
+    </div>`).join('');
+  const pots = res.pots.map((p) => `
+    <div class="rp-pot"><b>${esc(potName(p.index || 0))} ${fmt(p.amount)}</b> → ${esc(p.winners.join(t('and')))}<div class="why">${esc(explainWhy(p.why) || p.explain)}</div></div>`).join('');
+  panel.innerHTML = `
+    <div class="rp-head"><span>${esc(t('res.title', { n: res.hand_no }))}</span><button class="btn tiny" id="rp-close">${esc(t('res.hide'))}</button></div>
+    <div class="rp-board"><small>${esc(t('res.board'))}</small>${res.board.map((c) => cardHTML(c, 'sm')).join('')}</div>
+    <div class="rp-list">${rows}</div>
+    <div class="rp-pots">${pots}</div>
+    <div class="rp-note">${esc(t('res.note'))}</div>
+    ${g.next_hand_in != null ? `<div class="rp-foot">${esc(t('res.next', { n: g.next_hand_in }))}</div>` : ''}`;
+  $('rp-close').addEventListener('click', () => { dismissedResult = res.hand_no; sigs.result = null; renderResult(g, showdown); });
+}
+
+function renderGameOver(g, you) {
+  const panel = $('gameover-panel');
+  const over = g.stage === 'game_over';
+  if (!changed('gameover', [over, g.champion, you.can_manage])) return;
+  panel.classList.toggle('hidden', !over);
+  if (!over) return;
+  const champ = g.seats.find((s) => s.id === g.champion);
+  panel.innerHTML = `
+    <div class="go-card panel">
+      <div class="go-title">${esc(t('over.title'))}</div>
+      ${champ ? `<img src="${avatarUrl(champ.avatar)}" alt=""><div class="go-name">${esc(champ.name)}</div><div>${t('over.wins', { chips: fmt(champ.chips) })}</div>` : ''}
+      ${you.can_manage ? `<button class="btn primary big" id="go-lobby">${esc(t('over.back'))}</button>` : `<div class="hint">${esc(t('over.wait'))}</div>`}
+    </div>`;
+  if (you.can_manage) $('go-lobby').addEventListener('click', () => api('/api/end', { token: TOKEN }).catch(toastErr));
+}
+
+init();
