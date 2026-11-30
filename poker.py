@@ -238,8 +238,12 @@ class Table:
     REVEAL_TIME = 2.5                    # flip animation (0.5 s) + 2 s to look at everyone's cards
     SETTLE = 0.2                         # small pause after the last card lands
 
-    def __init__(self, players, chips, sb, bb, log):
-        """players: list of (id, name, avatar) in seating order. log: callable(key, **args)."""
+    def __init__(self, players, chips, sb, bb, log, turn_time=0):
+        """players: list of (id, name, avatar) in seating order. log: callable(key, **args).
+        turn_time: seconds each player has to act (0 = no limit)."""
+        self.turn_time = turn_time
+        self.turn_start = 0.0  # when the current player's turn began
+        self.turn_seq = 0      # counts turns, so clients can tell one turn from the next
         self.phase = None      # {"name": banner|deal|reveal, "stage", "kind", "start", "until", "id"}
         self.phase_seq = 0
         self.seats = [Seat(pid, name, av, chips) for pid, name, av in players]
@@ -257,6 +261,24 @@ class Table:
         self.result = None
         self.next_hand_at = None
         self.champion = None
+
+    # Whose turn it is. Every time a turn starts (current gets a seat), the turn clock restarts.
+    @property
+    def current(self):
+        return self._current
+
+    @current.setter
+    def current(self, i):
+        self._current = i
+        if i is not None:
+            self.turn_start = time.time()
+            self.turn_seq += 1
+
+    def turn_left(self, now=None):
+        """Seconds left for the current player, or None when there is no turn clock."""
+        if self._current is None or not self.turn_time:
+            return None
+        return max(0.0, self.turn_start + self.turn_time - (now or time.time()))
 
     # ---- helpers
     def seat_of(self, pid):
@@ -594,12 +616,15 @@ class Table:
             if s.in_hand and s.chips == 0 and not s.busted:
                 s.busted = True
                 self.log("busted", name=s.name)
-        alive = [s for s in self.seats if not s.busted and not s.quit]
-        if len(alive) < 2:
-            self._game_over()
-        else:
-            self.stage = "hand_over"
-            self.next_hand_at = time.time() + delay
+        # Always show this hand's result first - even when it decided the match. The champion
+        # is announced only when the result's countdown runs out (see tick).
+        self.stage = "hand_over"
+        self.next_hand_at = time.time() + delay
+        self.next_hand_delay = delay
+
+    def final_hand(self):
+        """True when the hand just played ended the match (fewer than 2 players have chips)."""
+        return len([s for s in self.seats if not s.busted and not s.quit]) < 2
 
     def _game_over(self):
         self.stage = "game_over"
@@ -638,5 +663,14 @@ class Table:
         if p and self.stage in self.STAGES and now >= p["until"]:
             self.phase = None
             self._phase_done(p)
+        left = self.turn_left(now)
+        if left is not None and left <= 0:  # out of time: check if possible, otherwise fold
+            s = self.seats[self.current]
+            act = "check" if self.legal(s.id)["can_check"] else "fold"
+            self.log("timeout", name=s.name, action=act)
+            self.act(s.id, act)
         if self.stage == "hand_over" and self.next_hand_at and now >= self.next_hand_at:
-            self.start_hand()
+            if self.final_hand():
+                self._game_over()
+            else:
+                self.start_hand()

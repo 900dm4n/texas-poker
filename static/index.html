@@ -15,7 +15,7 @@
 
 <!-- ============ JOIN ============ -->
 <div id="screen-join" class="screen hidden">
-  <div class="join-card panel">
+  <div id="join-card" class="join-card panel">
     <div class="logo"><span class="suit-s">♠</span> Texas Hold'em <span class="suit-h">♥</span></div>
     <p class="sub" data-i18n="join.sub"></p>
     <label class="field"><span data-i18n="join.name"></span>
@@ -25,7 +25,7 @@
     <div id="avatar-grid" class="avatar-grid"></div>
     <button id="join-btn" class="btn primary big" data-i18n="join.btn"></button>
     <div id="join-error" class="error"></div>
-    <button id="howto-btn" class="btn small ghost howto-btn">❓ <span data-i18n="howto.btn"></span></button>
+    <button id="howto-btn" class="btn small ghost howto-btn howto-open">❓ <span data-i18n="howto.btn"></span></button>
   </div>
 
   <div class="lang-switch" role="group">
@@ -41,6 +41,8 @@
     <header class="lobby-header">
       <div class="logo small"><span class="suit-s">♠</span> <span data-i18n="lobby.title"></span></div>
       <div class="spacer"></div>
+      <div id="lobby-pin" class="pin-chip hidden"></div>
+      <button id="change-pin-btn" class="btn hidden" data-i18n="lobby.change_pin"></button>
       <div id="lobby-me" class="me-chip"></div>
       <button id="edit-profile-btn" class="btn" data-i18n="lobby.edit_profile"></button>
       <button id="leave-btn" class="btn ghost" data-i18n="lobby.leave"></button>
@@ -86,6 +88,8 @@
                 <label class="field"><span data-i18n="set.sb"></span> <input type="number" id="set-sb" min="1"></label>
                 <label class="field"><span data-i18n="set.bb"></span> <input type="number" id="set-bb" min="2"></label>
               </div>
+              <label class="field"><span data-i18n="set.turn"></span> <select id="set-turn"></select></label>
+              <div class="hint turn-hint" data-i18n="set.turn_hint"></div>
               <div id="depth-note" class="hint"></div>
               <div id="settings-note" class="hint"></div>
             </div>
@@ -137,6 +141,7 @@
   <div id="action-bar" class="action-bar"></div>
 
   <div id="log-panel" class="corner-panel log-panel">
+    <button class="panel-close" data-close="log" aria-label="Close">✕</button>
     <div class="corner-head">
       <span data-i18n="log.title"></span>
       <button id="log-toggle" class="btn tiny"></button>
@@ -145,11 +150,12 @@
   </div>
 
   <div id="ranks-panel" class="corner-panel ranks-panel">
-    <div class="corner-head"><span data-i18n="ranks.title"></span><small data-i18n="ranks.order"></small></div>
+    <button class="panel-close" data-close="ranks" aria-label="Close">✕</button>
+    <div class="corner-head"><span data-i18n="ranks.title"></span><small data-i18n="ranks.order"></small><button id="ranks-toggle" class="btn tiny ranks-toggle"></button></div>
     <div id="ranks-list"></div>
   </div>
 
-  <div id="result-panel" class="result-panel hidden"></div>
+  <div id="result-overlay" class="result-overlay hidden"><div id="result-panel" class="result-panel"></div></div>
   <div id="gameover-panel" class="gameover hidden"></div>
 </div>
 
@@ -181,6 +187,21 @@
     </div>
     <div id="howto-body" class="howto-body"></div>
     <div class="modal-actions"><button id="howto-ok" class="btn primary" data-i18n="howto.ok"></button></div>
+  </div>
+</div>
+
+<!-- choose (server PC, first time) or change (host) the lobby PIN -->
+<div id="setpin-modal" class="modal hidden">
+  <div class="panel modal-card setpin-card">
+    <div class="pin-lock">🔒</div>
+    <h2 id="setpin-title"></h2>
+    <p class="hint" data-i18n="setpin.text"></p>
+    <input id="setpin-input" class="pin-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="PIN">
+    <div id="setpin-error" class="error"></div>
+    <div class="modal-actions">
+      <button id="setpin-cancel" class="btn ghost" data-i18n="lobby.cancel"></button>
+      <button id="setpin-save" class="btn primary" data-i18n="setpin.save"></button>
+    </div>
   </div>
 </div>
 

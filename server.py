@@ -33,6 +33,11 @@ MIN_PLAYERS = 2    # Texas Hold'em needs at least 2 players...
 MAX_PLAYERS = 10   # ...and a standard full-ring table seats at most 10
 OFFLINE_AFTER = 15  # seconds without polling -> considered disconnected
 AUTO_ACT_AFTER = 20  # disconnected player's turn is auto checked/folded after this
+PASS_COOKIE = "lp"       # cookie holding a device's access pass (neutral name on purpose)
+PASS_MAX_AGE = 12 * 3600  # seconds a browser keeps it (passes also end when the server stops)
+PIN_TRIES = 5            # wrong lobby PINs allowed from one device before it must wait
+PIN_LOCK = (30, 300)     # first wait (s), doubling each time up to this maximum
+TURN_TIMES = (0, 15, 20, 30, 45)  # host's choices for seconds per decision (0 = no limit)
 
 # names/notes are translated in the browser by `key`
 RECOMMENDED = [
@@ -65,6 +70,11 @@ LOG_EN = {
     "settings": "Starting chips set to {chips} (blinds {sb}/{bb})",
     "game_started": "Game started: {n} players, {chips} chips each, blinds {sb}/{bb}",
     "auto_act": "{name} is disconnected - auto {action}",
+    "timeout": "{name} ran out of time - auto {action}",
+    "pin_set": "{name} set the lobby PIN code",
+    "pin_changed": "{name} changed the lobby PIN code",
+    "turn_time": "Turn timer set to {sec} seconds",
+    "turn_time_off": "Turn timer turned off",
     "ended": "Everyone was returned to the lobby",
     "quit": "{name} quit the game",
     "all_quit": "Every player quit - back to the lobby",
@@ -84,6 +94,13 @@ ERR_EN = {
     "chips_range": "Starting chips must be between 100 and 100,000,000",
     "blinds_invalid": "Blinds must be positive and the small blind can't exceed the big blind",
     "bb_too_big": "Big blind must be at most half the starting chips",
+    "turn_time_invalid": "Turn time must be Off, 15, 20, 30 or 45 seconds",
+    "pin_required": "Enter the lobby PIN code first",
+    "pin_not_set": "The host hasn't set the lobby PIN code yet - please wait",
+    "pin_wrong": "Wrong PIN code ({left} tries left)",
+    "pin_locked": "Too many wrong tries - wait {sec} seconds",
+    "pin_format": "The PIN code must be exactly 4 digits",
+    "set_pin_first": "Set the lobby PIN code first",
     "game_running": "A game is already running",
     "need_players": "Need at least {min} players to start",
     "no_game": "No game is running",
@@ -138,7 +155,7 @@ class App:
         self.order = []     # join order
         self.host_id = None
         self.host_manual = False  # True after "Transfer Host" (overrides the server-PC default)
-        self.settings = {"chips": 10000, "sb": 50, "bb": 100}
+        self.settings = {"chips": 10000, "sb": 50, "bb": 100, "turn_time": 20}
         self.game = None
         self.game_ids = []
         self.quit_ids = set()  # players who quit the running match (they wait in the lobby)
@@ -146,6 +163,11 @@ class App:
         self.server_ip = (lan_ips() or ["127.0.0.1"])[0]
         self.local_ips = set(lan_ips())
         self.kicked = {}      # token -> time, so the kicked client can be told why
+        # Lobby PIN: players on other devices must enter it before they can even see the
+        # join page. The first player on the server PC chooses it; the host can change it.
+        self.pin = None
+        self.passes = {}      # access pass (given for a correct PIN) -> ip it was given to
+        self.pin_fails = {}   # ip -> {"n": wrong tries, "locks": times locked, "until": time}
         self.bot_key = None   # the turn a bot is currently "thinking" about
         self.bot_at = 0.0     # when that bot will act
 
@@ -236,6 +258,51 @@ class App:
         self.game_ids = []
         self.quit_ids = set()
 
+    # ---- lobby PIN
+    def has_access(self, ip, pass_):
+        """May this device see the join page / join? The server PC always may."""
+        return self.is_local(ip) or (self.pin is not None and pass_ in self.passes)
+
+    def check_pin(self, data, ip):
+        """A device enters the lobby PIN. Right -> an access pass; wrong tries are limited."""
+        with self.lock:
+            now = time.time()
+            f = self.pin_fails.setdefault(ip, {"n": 0, "locks": 0, "until": 0})
+            if now < f["until"]:
+                raise ApiError("pin_locked", sec=int(f["until"] - now) + 1)
+            if self.pin is None:
+                raise ApiError("pin_not_set")
+            pin = str(data.get("pin", "")).strip()
+            if not secrets.compare_digest(pin, self.pin):
+                f["n"] += 1
+                if f["n"] >= PIN_TRIES:
+                    wait = min(PIN_LOCK[1], PIN_LOCK[0] * 2 ** f["locks"])
+                    f.update(n=0, locks=f["locks"] + 1, until=now + wait)
+                    raise ApiError("pin_locked", sec=wait)
+                raise ApiError("pin_wrong", left=PIN_TRIES - f["n"])
+            self.pin_fails.pop(ip, None)
+            pass_ = secrets.token_urlsafe(16)
+            self.passes[pass_] = ip
+            return {"pass": pass_}
+
+    def set_pin(self, data, ip):
+        """Choose (server PC, first time) or change (host / server PC) the lobby PIN."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            self._require_manage(p, ip)
+            pin = str(data.get("pin", "")).strip()
+            if len(pin) != 4 or not pin.isdigit() or not pin.isascii():
+                raise ApiError("pin_format")
+            first = self.pin is None
+            if pin != self.pin:
+                self.pin = pin
+                # devices that only entered the old PIN must enter the new one; devices with
+                # a player in the lobby keep theirs (so a page refresh doesn't lock them out)
+                joined_ips = {q.get("ip") for q in self.players.values() if not q.get("bot")}
+                self.passes = {k: v for k, v in self.passes.items() if v in joined_ips}
+                self.log("pin_set" if first else "pin_changed", name=p["name"])
+            return {"ok": True}
+
     # ---- API
     def join(self, data, ip):
         name = str(data.get("name", "")).strip()[:16]
@@ -251,6 +318,11 @@ class App:
                 p = self.players[old]
                 p.update(name=name, avatar=avatar, ip=ip, last_seen=time.time())
                 return {"token": p["token"], "id": p["id"]}
+            if not self.is_local(ip):  # new player from another device: PIN first
+                if self.pin is None:
+                    raise ApiError("pin_not_set")
+                if data.get("pass") not in self.passes:
+                    raise ApiError("pin_required")
             if len(self.players) >= MAX_PLAYERS:
                 raise ApiError("lobby_full", max=MAX_PLAYERS)
             taken = {p["name"].lower() for p in self.players.values()}
@@ -315,6 +387,8 @@ class App:
                 self._remove(target["id"], "bot_removed")
             else:
                 self.kicked[target["token"]] = time.time()
+                # the kicked device has to enter the PIN again to come back
+                self.passes = {k: v for k, v in self.passes.items() if v != target.get("ip")}
                 self._remove(target["id"], "kicked")
             return {"ok": True}
 
@@ -359,8 +433,18 @@ class App:
                 raise ApiError("blinds_invalid")
             if bb * 2 > chips:
                 raise ApiError("bb_too_big")
-            self.settings = {"chips": chips, "sb": sb, "bb": bb}
-            self.log("settings", chips=chips, sb=sb, bb=bb)
+            try:
+                turn = int(data.get("turn_time", self.settings["turn_time"]))
+            except (TypeError, ValueError):
+                raise ApiError("whole_numbers")
+            if turn not in TURN_TIMES:
+                raise ApiError("turn_time_invalid")
+            old = self.settings
+            self.settings = {"chips": chips, "sb": sb, "bb": bb, "turn_time": turn}
+            if (chips, sb, bb) != (old["chips"], old["sb"], old["bb"]):
+                self.log("settings", chips=chips, sb=sb, bb=bb)
+            if turn != old["turn_time"]:
+                self.log("turn_time", sec=turn) if turn else self.log("turn_time_off")
             return {"ok": True}
 
     def start(self, data, ip):
@@ -369,6 +453,8 @@ class App:
             self._require_manage(p, ip)
             if self.game:
                 raise ApiError("game_running")
+            if self.pin is None:
+                raise ApiError("set_pin_first")
             seated = [self.players[pid] for pid in self.order if self._online(self.players[pid])]
             if len(seated) < MIN_PLAYERS:
                 raise ApiError("need_players", min=MIN_PLAYERS)
@@ -378,7 +464,7 @@ class App:
             self.quit_ids = set()
             self.log("game_started", n=len(seated), chips=st["chips"], sb=st["sb"], bb=st["bb"])
             self.game = poker.Table([(q["id"], q["name"], q["avatar"]) for q in seated],
-                                    st["chips"], st["sb"], st["bb"], self.log)
+                                    st["chips"], st["sb"], st["bb"], self.log, st["turn_time"])
             self.game_ids = [q["id"] for q in seated]
             self.game.start_hand()
             return {"ok": True}
@@ -474,9 +560,11 @@ class App:
 
     def _bot_job(self, g, s, p, now):
         key = self._turn_key(g)
-        if key != self.bot_key:  # new turn: start "thinking"
+        if key != self.bot_key:  # new turn: start "thinking" (each level uses the clock its own way)
             self.bot_key = key
-            self.bot_at = now + bots.think_time(p["bot"])
+            legal = g.legal(s.id)
+            t = bots.think_time(p["bot"], dict(legal, stack=s.chips, stage=g.stage), g.turn_left())
+            self.bot_at = float("inf") if t is None else now + t  # None: let the timer run out
             return None
         if now < self.bot_at:
             return None
@@ -496,7 +584,7 @@ class App:
         return key, s.id, view
 
     # ---- state for one viewer
-    def state(self, token, ip):
+    def state(self, token, ip, pass_=""):
         with self.lock:
             me = None
             pid = self.tokens.get(token or "")
@@ -504,6 +592,9 @@ class App:
                 me = self.players[pid]
                 me["last_seen"] = time.time()
                 me["ip"] = ip
+            if me is None:
+                # not in the lobby (and the device may see the join page - see do_GET)
+                return {"you": None, "kicked": self.kicked.pop(token, None) is not None if token else False}
             players = []
             for qid in self.order:
                 q = self.players[qid]
@@ -521,12 +612,14 @@ class App:
                         "is_host": me["id"] == self.host_id,
                         "server_pc": self.is_local(ip),
                         "can_manage": self.can_manage(me, ip),
+                        # the server PC must choose the lobby PIN before anything else
+                        "must_set_pin": self.pin is None and self.can_manage(me, ip),
                         "quit": in_lobby} if me else None,
                 "kicked": kicked,
                 "phase": "game" if self.game and not in_lobby else "lobby",
                 "game_running": self.game is not None,
                 "lobby": {"players": players, "max": MAX_PLAYERS, "min": MIN_PLAYERS,
-                          "settings": self.settings, "host_id": self.host_id},
+                          "settings": self.settings, "host_id": self.host_id, "pin": self.pin},
                 "match": self._match_view() if self.game else None,
                 "log": self.log_entries[-300:],
                 "game": self._game_view(me["id"] if me else None) if self.game and not in_lobby else None,
@@ -558,6 +651,10 @@ class App:
                      "ms_elapsed": int((now - g.phase["start"]) * 1000),
                      "ms_left": max(0, int((g.phase["until"] - now) * 1000)),
                      "ms_total": int((g.phase["until"] - g.phase["start"]) * 1000)}
+        turn = None
+        left = g.turn_left()
+        if left is not None:  # the current player's clock (drawn as a small draining circle)
+            turn = {"seq": g.turn_seq, "ms_left": int(left * 1000), "ms_total": g.turn_time * 1000}
         seats = []
         for i, s in enumerate(g.seats):
             p = self.players.get(s.id)
@@ -583,6 +680,7 @@ class App:
             "hand_no": g.hand_no, "stage": g.stage, "sb": g.sb, "bb": g.bb,
             "phase": phase,
             "dealing": bool(phase and phase["name"] == "deal"),
+            "turn": turn,
             "community": g.community, "pot": g.pot(), "seats": seats,
             "current_id": g.seats[g.current].id if g.current is not None else None,
             "actions": g.legal(viewer) if viewer else None,
@@ -591,6 +689,11 @@ class App:
             "spectating": me_seat is None or me_seat.busted,
             "result": g.result,
             "next_hand_in": max(0, round(g.next_hand_at - time.time())) if g.next_hand_at and g.stage == "hand_over" else None,
+            # precise countdown for the result window's draining bar
+            "next_hand": {"ms_left": max(0, int((g.next_hand_at - time.time()) * 1000)),
+                          "ms_total": int(g.next_hand_delay * 1000),
+                          "final": g.final_hand()}  # the countdown leads to the champion screen
+                         if g.next_hand_at and g.stage == "hand_over" else None,
             "champion": g.champion,
         }
 
@@ -604,16 +707,36 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # keep the console clean
 
-    def _send(self, code, body, ctype, cache="no-cache"):
+    def _send(self, code, body, ctype, cache="no-cache", headers=()):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, obj, code=200):
-        self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, obj, code=200, headers=()):
+        self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8", headers=headers)
+
+    def _pass(self):
+        """The access pass from this browser's cookie ("" if none)."""
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == PASS_COOKIE:
+                return v
+        return ""
+
+    def _allowed(self):
+        """Has this device entered the lobby PIN (or is it the server PC)?"""
+        return APP.has_access(self._ip(), self._pass())
+
+    def _lock_page(self):
+        """The only thing a device without the PIN can load: a bare PIN box (lock.html).
+        It deliberately says nothing about what is behind it - not even in its source."""
+        with open(os.path.join(BASE, "lock.html"), "rb") as f:
+            self._send(200, f.read(), "text/html; charset=utf-8", cache="no-store")
 
     def _file(self, root, rel):
         path = os.path.realpath(os.path.join(root, unquote(rel)))
@@ -644,6 +767,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path = url.path
+        if not self._allowed():
+            # no PIN yet: nothing of the app is served - not the page, scripts, images or data
+            if path in ("/", "/index.html"):
+                return self._lock_page()
+            if path == "/api/state":  # an open app page whose access ended: it reloads
+                token = parse_qs(url.query).get("token", [""])[0]
+                with APP.lock:  # a kicked player is still told why, before the PIN box
+                    kicked = bool(token) and APP.kicked.pop(token, None) is not None
+                return self._json({"locked": True, "kicked": True} if kicked else {"locked": True})
+            return self._send(404, b"Not found", "text/plain")
         if path in ("/", "/index.html"):
             return self._index()
         if path.startswith("/static/"):
@@ -651,14 +784,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/avatars/"):
             return self._file(AVATAR_DIR, path[len("/avatars/"):])
         if path == "/api/config":
-            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED,
+            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES,
                                "hand_ranks": poker.HAND_RANKS,
                                "bot_levels": [{"key": k, "name": d["name"], "desc": d["desc"]}
                                               for k, d in bots.DIFFICULTIES.items()],
                                "min_players": MIN_PLAYERS, "max_players": MAX_PLAYERS})
         if path == "/api/state":
-            token = parse_qs(url.query).get("token", [""])[0]
-            return self._json(APP.state(token, self._ip()))
+            q = parse_qs(url.query)
+            return self._json(APP.state(q.get("token", [""])[0], self._ip(), self._pass()))
         self._send(404, b"Not found", "text/plain")
 
     def _ip(self):
@@ -670,7 +803,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ip = self._ip()
-        routes = {"/api/join": lambda d: APP.join(d, ip),
+        if urlparse(self.path).path == "/api/pin":  # right PIN -> access pass in a cookie
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                pass_ = APP.check_pin(data, ip)["pass"]
+            except ApiError as e:
+                return self._json({"error": str(e), "code": e.code, "args": e.args_}, 400)
+            except (json.JSONDecodeError, ValueError):
+                return self._json({"error": ERR_EN["bad_request"], "code": "bad_request", "args": {}}, 400)
+            cookie = f"{PASS_COOKIE}={pass_}; Path=/; Max-Age={PASS_MAX_AGE}; HttpOnly; SameSite=Strict"
+            return self._json({"ok": True}, headers=[("Set-Cookie", cookie)])
+        routes = {"/api/join": lambda d: APP.join(dict(d, **{"pass": self._pass()}), ip),
                   "/api/leave": APP.leave,
                   "/api/settings": lambda d: APP.update_settings(d, ip),
                   "/api/start": lambda d: APP.start(d, ip),
@@ -680,7 +824,8 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/add_bot": lambda d: APP.add_bot(d, ip),
                   "/api/kick": lambda d: APP.kick(d, ip),
                   "/api/transfer_host": lambda d: APP.transfer_host(d, ip),
-                  "/api/claim_host": lambda d: APP.claim_host(d, ip)}
+                  "/api/claim_host": lambda d: APP.claim_host(d, ip),
+                  "/api/set_pin": lambda d: APP.set_pin(d, ip)}
         fn = routes.get(urlparse(self.path).path)
         if not fn:
             return self._send(404, b"Not found", "text/plain")
@@ -735,6 +880,11 @@ def main():
         print(f"  (other network adapter) http://{ip}:{port}")
     print(line)
     print(f"  Avatars folder: {AVATAR_DIR}")
+    print(line)
+    print("  WARNING: Remember to set the PIN code for your lobby!")
+    print("  Join from THIS computer first - you will be asked to choose a 4-digit PIN.")
+    print("  Players on other devices must enter it before they can join.")
+    print(line)
     print("  Press Ctrl+C to stop the server.")
     print(line, flush=True)
     try:

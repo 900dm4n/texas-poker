@@ -18,6 +18,7 @@ let STATE = null;
 let joinAvatar = null;
 let profileAvatar = null;
 let logExpanded = false;
+let ranksExpanded = false;  // phones: the rankings panel can open to show the example cards
 let dismissedResult = null;
 let busy = false;
 let botPickSlot = null;     // lobby slot where the manager is choosing a bot difficulty
@@ -152,9 +153,20 @@ async function init() {
 }
 
 let failures = 0;
+let locked = false; // set when this device lost access: stop polling
 async function poll() {
+  if (locked) return;
   try {
     STATE = await api('/api/state?token=' + encodeURIComponent(TOKEN || ''));
+    // this device's access ended (PIN changed / kicked): reload -> the server shows the PIN box
+    if (STATE.locked) {
+      if (!STATE.kicked) { location.replace('/'); return; }
+      showScreen('join');
+      $('kicked-modal').classList.remove('hidden'); // "You have been kicked" first, then the PIN box
+      $('kicked-ok').addEventListener('click', () => location.replace('/'));
+      locked = true;
+      return;
+    }
     failures = 0;
     render();
   } catch (e) {
@@ -168,9 +180,12 @@ function render() {
   if (STATE.kicked) $('kicked-modal').classList.remove('hidden');
   if (!STATE.you) {
     if (TOKEN) { TOKEN = null; store.set('poker_token', null); }
+    $('setpin-modal').classList.add('hidden');
     showScreen('join');
     return;
   }
+  // the server PC chooses the lobby PIN before anything else
+  if (STATE.you.must_set_pin && $('setpin-modal').classList.contains('hidden')) openSetPin(true);
   if (STATE.phase === 'game') {
     showScreen('game');
     renderGame();
@@ -180,8 +195,40 @@ function render() {
   }
 }
 
+// ------------------------------------------------------------------ lobby PIN
+// Devices without the PIN never get this app: the server sends them a bare PIN box
+// (lock.html). Here the server PC chooses the PIN and the host can change it.
+let setPinFirst = false;
+function openSetPin(first) {
+  setPinFirst = first;
+  $('setpin-title').textContent = t(first ? 'setpin.title_first' : 'setpin.title_change');
+  $('setpin-cancel').classList.toggle('hidden', first); // the first PIN can't be skipped
+  $('setpin-input').value = '';
+  $('setpin-error').textContent = '';
+  $('setpin-modal').classList.remove('hidden');
+  setTimeout(() => $('setpin-input').focus(), 0);
+}
+
+const digitsOnly = (el) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 4); });
+
 // ------------------------------------------------------------------ events
 function bindEvents() {
+  digitsOnly($('setpin-input'));
+
+  const savePin = async () => {
+    const pin = $('setpin-input').value;
+    if (pin.length !== 4) { $('setpin-error').textContent = t('err.pin_format'); return; }
+    try {
+      await api('/api/set_pin', { token: TOKEN, pin });
+      $('setpin-modal').classList.add('hidden');
+      toast(t(setPinFirst ? 'setpin.done_first' : 'setpin.done_change', { pin }), true);
+    } catch (e) { $('setpin-error').textContent = errText(e); }
+  };
+  $('setpin-save').addEventListener('click', savePin);
+  $('setpin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') savePin(); });
+  $('setpin-cancel').addEventListener('click', () => $('setpin-modal').classList.add('hidden'));
+  $('change-pin-btn').addEventListener('click', () => openSetPin(false));
+
   const doJoin = async () => {
     const name = $('join-name').value.trim();
     if (!name) { $('join-error').textContent = t('join.need_name'); return; }
@@ -192,10 +239,13 @@ function bindEvents() {
       store.set('poker_name', name);
       store.set('poker_avatar', joinAvatar);
       $('join-error').textContent = '';
-    } catch (e) { $('join-error').textContent = errText(e); }
+    } catch (e) {
+      $('join-error').textContent = errText(e);
+      if (e.code === 'pin_required') location.replace('/'); // access ended: back to the PIN box
+    }
   };
   $('join-btn').addEventListener('click', doJoin);
-  $('howto-btn').addEventListener('click', openHowto);
+  document.querySelectorAll('.howto-open').forEach((b) => b.addEventListener('click', openHowto));
   $('howto-x').addEventListener('click', closeHowto);
   $('howto-ok').addEventListener('click', closeHowto);
   $('howto-modal').addEventListener('click', (e) => { if (e.target === $('howto-modal')) closeHowto(); });
@@ -236,6 +286,7 @@ function bindEvents() {
   });
 
   // settings (host)
+  $('set-turn').addEventListener('change', () => sendSettings(+$('set-chips').value, +$('set-sb').value, +$('set-bb').value));
   for (const id of ['set-chips', 'set-sb', 'set-bb']) {
     $(id).addEventListener('change', () => sendSettings(+$('set-chips').value, +$('set-sb').value, +$('set-bb').value));
     $(id).addEventListener('input', updateDepthNote);
@@ -258,11 +309,11 @@ function bindEvents() {
     if (!confirm(t('game.quit_confirm'))) return;
     api('/api/quit', { token: TOKEN }).catch(toastErr);
   });
-  $('log-toggle').addEventListener('click', () => {
-    logExpanded = !logExpanded;
-    sigs.log = null;
-    renderLog();
-  });
+  $('log-toggle').addEventListener('click', () => expandPanel('log', !logExpanded));
+  $('ranks-toggle').addEventListener('click', () => expandPanel('ranks', !ranksExpanded));
+  document.querySelectorAll('.panel-close').forEach((b) =>
+    b.addEventListener('click', () => expandPanel(b.dataset.close, false)));
+  renderRanksPanel();
 }
 
 const compactMQ = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
@@ -306,11 +357,12 @@ function fitTable() {
   const bottom = Math.round(below + barMax + (compactMQ.matches ? 4 : 26)) + 'px';
   if (area.style.bottom !== bottom) {
     area.style.bottom = bottom;
-    placePot(); // seats moved with the table, so re-check where the pot fits
+    fitSeats(); // the table changed size: re-fit the seats, bets, deck and pot
   }
 }
 function relayout() {
   barMax = 0;
+  if (ranksExpanded && !compactMQ.matches) expandPanel('ranks', false); // only phones expand it
   applyScale();
   fitTable();
   sigs.seats = null; // seat layout depends on the screen mode
@@ -330,37 +382,199 @@ function placeDeck() {
   if (!deck.offsetParent) return;
   const avoid = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags')]
     .map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
-  const PAD = 4;
+  const PAD = (MIN_GAP + 0.5) * SCALE;
   for (const pos of ['right', 'left', 'top', 'bottom']) {
     deck.className = 'deck pos-' + pos;
     const r = deck.getBoundingClientRect();
-    const bottom = r.bottom + 14; // include the "DEALER" label under the deck
+    const bottom = deck.querySelector('.deck-label').getBoundingClientRect().bottom; // incl. the "DEALER" label
     if (!avoid.some((b) => r.left < b.right + PAD && r.right > b.left - PAD && r.top < b.bottom + PAD && bottom > b.top - PAD)) return;
   }
-  deck.className = 'deck pos-right';
+  // no free spot on a crowded small table: hide the deck rather than cover anything
+  // (it keeps its place, so dealt cards still fly from there)
+  deck.className = 'deck pos-right no-room';
 }
 
 function placePot() {
   placeDeck(); // the pot then avoids the deck as well
   const pot = $('pot'), topPot = $('top-pot');
   if (!pot.textContent.trim() || !pot.offsetParent) { topPot.classList.add('hidden'); return; }
-  const avoid = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags, #deck')]
+  const avoid = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags, #deck:not(.no-room)')]
     .map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
   const order = compactMQ.matches
     ? ['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
     : ['top', 'top-left', 'top-right', 'left', 'right', 'bottom', 'bottom-left', 'bottom-right'];
-  const PAD = 4;
+  const PAD = (MIN_GAP + 0.5) * SCALE;
   for (const pos of order) {
     pot.className = 'pot pos-' + pos;
     const r = pot.getBoundingClientRect();
     const hit = avoid.some((b) => r.left < b.right + PAD && r.right > b.left - PAD &&
                                   r.top < b.bottom + PAD && r.bottom > b.top - PAD);
-    if (!hit) { topPot.classList.add('hidden'); return; } // free spot found - keep it
+    if (!hit) { topPot.classList.add('hidden'); placeTableMsg(); return; } // free spot found - keep it
   }
   pot.className = 'pot pos-top off-table';
   topPot.innerHTML = pot.innerHTML;
   topPot.classList.remove('hidden');
+  placeTableMsg();
 }
+
+// The centre message ("Your turn!") is extra information: hide it if anything is in its way.
+function placeTableMsg() {
+  const msg = $('table-msg');
+  msg.classList.remove('no-room');
+  if (!msg.textContent.trim() || !msg.offsetParent) return;
+  const r = msg.getBoundingClientRect(), gap = MIN_GAP * SCALE;
+  const hit = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags, #pot:not(.off-table), #deck:not(.no-room)')]
+    .map((e) => e.getBoundingClientRect()).filter((b) => b.width && b.height)
+    .some((b) => gapBetween(r, b) < gap);
+  msg.classList.toggle('no-room', hit);
+}
+
+// ---- Seat fitting: keep every element at least MIN_GAP apart -----------------------------
+// After the seats are drawn they are measured. If any two come too close (or touch the top
+// bar, the corner panels, the action bar, the board or the screen edge), the oval is first
+// spread wider, then all seats shrink together a step at a time until everything has room.
+// The size is chosen once per hand (it only shrinks during a hand), so nothing jumps around.
+const SEAT_K = [1, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64, 0.58];
+const SEAT_SPREAD = [0, 3, 6, 9, 12]; // % added to the oval's horizontal radius
+const ME_MIN_K = 0.86;                // my own seat (and cards) never gets smaller than this
+const ME_SLOTS = [1.7, 2.2, 2.7];     // my seat's share of the oval (other seats: 1 each)
+// k = seat number counted clockwise from me (0 = me, always at the bottom centre)
+function seatAngle(k, n, meSlot) {
+  return (90 + (k === 0 ? 0 : (360 / (n - 1 + meSlot)) * (meSlot / 2 + k - 0.5))) * (Math.PI / 180);
+}
+const PULL_IN = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7]; // how far a seat may move toward the centre
+let seatFit = { key: null, ki: 0, si: 0, mi: 0 };
+
+function gapBetween(a, b) { // screen px between two rectangles (negative = overlapping)
+  return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+}
+function visRect(e) {
+  if (!e || !e.offsetParent) return null;
+  const r = e.getBoundingClientRect();
+  return r.width >= 1 && r.height >= 1 ? r : null;
+}
+
+function applySeatParams(ki, si, mi = 0) {
+  const compact = compactMQ.matches;
+  const rx = (compact ? 42 : 44) + SEAT_SPREAD[si], ry = compact ? 39 : 41, k = SEAT_K[ki];
+  const obst = fixedObstacles(), B = screenBounds(), gap = MIN_GAP * SCALE;
+  document.querySelectorAll('#seats .seat').forEach((el) => {
+    const a = seatAngle(+el.dataset.k, +el.dataset.n, ME_SLOTS[mi]);
+    el.dataset.ang = a;
+    el.style.scale = String(el.classList.contains('me') ? Math.max(k, ME_MIN_K) : k);
+    // a seat that runs into a corner panel, a bar, the board or the screen edge moves in
+    // along its own line toward the centre (only as far as needed)
+    for (const f of PULL_IN) {
+      el.style.left = (50 + rx * f * Math.cos(a)) + '%';
+      el.style.top = (50 + ry * f * Math.sin(a)) + '%';
+      if (!el.classList.contains('me') && seatHitsFixed(el, obst, B, gap)) continue;
+      break;
+    }
+  });
+}
+
+function seatHitsFixed(el, obst, B, gap) {
+  return [...el.querySelectorAll('.seat-box, .seat-cards, .seat-status, .me-bet')].map(visRect).filter(Boolean)
+    .some((r) => r.left < B.left || r.right > B.right || r.bottom > B.bottom || obst.some((o) => gapBetween(r, o) < gap));
+}
+
+function seatPartRects() {
+  return [...document.querySelectorAll('#seats .seat')].map((el) =>
+    [...el.querySelectorAll('.seat-box, .seat-cards, .seat-status, .me-bet')]
+      .filter((e) => !e.classList.contains('seat-cards') || e.children.length)
+      .map(visRect).filter(Boolean));
+}
+
+function fixedObstacles() {
+  const els = [document.querySelector('#screen-game .topbar'), $('action-bar'), $('community')];
+  if (!$('log-panel').classList.contains('expanded')) els.push($('log-panel'));
+  if (!$('ranks-panel').classList.contains('expanded')) els.push($('ranks-panel'));
+  return els.map(visRect).filter(Boolean);
+}
+
+function screenBounds() { // the area seats must stay inside (clear of the notch / island)
+  const sr = $('screen-game').getBoundingClientRect();
+  const tb = getComputedStyle(document.querySelector('#screen-game .topbar'));
+  return { left: sr.left + parseFloat(tb.paddingLeft) * SCALE, right: sr.right - parseFloat(tb.paddingRight) * SCALE, bottom: sr.bottom };
+}
+
+function seatConflicts() { // 0 = every gap is big enough; otherwise how badly things crowd
+  const gap = MIN_GAP * SCALE, seats = seatPartRects(), obst = fixedObstacles(), B = screenBounds();
+  const short = (a, b) => Math.max(0, gap - gapBetween(a, b));
+  let score = 0;
+  for (let i = 0; i < seats.length; i++) {
+    for (const a of seats[i]) {
+      for (let j = i + 1; j < seats.length; j++) for (const b of seats[j]) score += short(a, b);
+      for (const o of obst) score += short(a, o);
+      score += Math.max(0, B.left - a.left) + Math.max(0, a.right - B.right) + Math.max(0, a.bottom - B.bottom);
+    }
+  }
+  return score;
+}
+
+function fitSeats() {
+  const g = STATE && STATE.game;
+  if (!g || !document.querySelector('#seats .seat') || !$('table-area').offsetParent) return;
+  const sg = $('screen-game');
+  const key = JSON.stringify([g.hand_no, g.seats.length, compactMQ.matches, sg.clientWidth, sg.clientHeight, $('table-area').style.bottom]);
+  if (seatFit.key !== key) seatFit = { key, ki: 0, si: 0, mi: 0 };
+  applySeatParams(seatFit.ki, seatFit.si, seatFit.mi);
+  if (seatConflicts() > 0) {
+    // biggest seats first; for each size try more room around my seat, then a wider oval
+    let best = null;
+    search:
+    for (let ki = seatFit.ki; ki < SEAT_K.length; ki++) {
+      for (let mi = 0; mi < ME_SLOTS.length; mi++) {
+        for (let si = 0; si < SEAT_SPREAD.length; si++) {
+          applySeatParams(ki, si, mi);
+          const sc = seatConflicts();
+          if (!best || sc < best.sc - 0.01) best = { ki, si, mi, sc };
+          if (sc === 0) break search;
+        }
+      }
+    }
+    Object.assign(seatFit, { ki: best.ki, si: best.si, mi: best.mi });
+    applySeatParams(best.ki, best.si, best.mi);
+  }
+  placeBets();
+  placePot();
+}
+
+// Bet chips start a fixed distance in front of their seat (toward the table centre) and slide
+// further in / sideways until they are clear of every seat, the board and the other bets.
+function placeBets() {
+  const area = $('table-area'), W = area.clientWidth, H = area.clientHeight;
+  const compact = compactMQ.matches, OX = compact ? 96 : 118, OY = compact ? 42 : 84;
+  const gap = MIN_GAP * SCALE;
+  const avoid = seatPartRects().flat().concat(fixedObstacles());
+  const cands = [];
+  for (let t = -30; t <= 120; t += 6) for (const s of [0, 12, -12, 24, -24, 36, -36, 48, -48, 60, -60]) cands.push([t, s]);
+  // prefer the smallest move; moving back toward the seat counts double
+  const cost = ([t, s]) => (t < 0 ? -2 * t : t) + Math.abs(s) * 1.5;
+  cands.sort((a, b) => cost(a) - cost(b));
+  document.querySelectorAll('#seats > .bet').forEach((bet) => {
+    const seat = document.querySelector(`#seats .seat[data-id="${bet.dataset.for}"]`);
+    if (!seat) return;
+    const a = +seat.dataset.ang, k = parseFloat(seat.style.scale) || 1;
+    const sx = parseFloat(seat.style.left) / 100 * W, sy = parseFloat(seat.style.top) / 100 * H;
+    const bx = sx - OX * k * Math.cos(a), by = sy - OY * k * Math.sin(a);
+    const len = Math.hypot(W / 2 - bx, H / 2 - by) || 1, ux = (W / 2 - bx) / len, uy = (H / 2 - by) / len;
+    let best = null;
+    for (const [t, s] of cands) {
+      const x = bx + ux * t - uy * s, y = by + uy * t + ux * s;
+      bet.style.left = x.toFixed(1) + 'px';
+      bet.style.top = y.toFixed(1) + 'px';
+      const r = bet.getBoundingClientRect();
+      const sc = avoid.reduce((sum, o) => sum + Math.max(0, gap - gapBetween(r, o)), 0);
+      if (!best || sc < best.sc - 0.01) best = { x, y, sc };
+      if (sc === 0) break;
+    }
+    bet.style.left = best.x.toFixed(1) + 'px';
+    bet.style.top = best.y.toFixed(1) + 'px';
+    avoid.push(bet.getBoundingClientRect());
+  });
+}
+
 
 async function toggleFullscreen() {
   const d = document, el = d.documentElement;
@@ -376,7 +590,7 @@ async function toggleFullscreen() {
 
 async function sendSettings(chips, sb, bb) {
   try {
-    await api('/api/settings', { token: TOKEN, chips, sb, bb });
+    await api('/api/settings', { token: TOKEN, chips, sb, bb, turn_time: +$('set-turn').value });
   } catch (e) {
     toastErr(e);
     sigs.settings = null; // restore server values on next poll
@@ -401,6 +615,13 @@ function renderLobby() {
 
   if (changed('lobbyMe', you)) {
     $('lobby-me').innerHTML = `<img src="${avatarUrl(you.avatar)}" alt=""><span>${esc(you.name)}</span>${isHost ? `<b class="host-badge">${esc(t('lobby.host'))}</b>` : ''}`;
+  }
+
+  // lobby PIN: everyone in the lobby sees it; the host (and the server PC) can change it
+  if (changed('lobbyPin', [L.pin, canManage])) {
+    $('lobby-pin').classList.toggle('hidden', !L.pin);
+    $('lobby-pin').innerHTML = L.pin ? `🔒 ${esc(t('lobby.pin'))} <b>${esc(L.pin)}</b>` : '';
+    $('change-pin-btn').classList.toggle('hidden', !canManage || !L.pin);
   }
 
   // host buttons
@@ -510,6 +731,11 @@ function renderSettings(L, canManage) {
       el.disabled = !canManage;
       if (document.activeElement !== el) el.value = v;
     }
+    const turnSel = $('set-turn');
+    turnSel.innerHTML = CONFIG.turn_times.map((n) =>
+      `<option value="${n}">${esc(n ? t('set.turn_sec', { n }) : t('set.turn_off'))}</option>`).join('');
+    turnSel.value = String(st.turn_time);
+    turnSel.disabled = !canManage;
     $('settings-note').textContent = canManage ? t('set.note_host') : t('set.note_guest');
     updateDepthNote();
     $('reco-list').innerHTML = CONFIG.recommended.map((r, i) => {
@@ -562,7 +788,11 @@ function renderGame() {
   const showdown = res && res.type === 'showdown' && (g.stage === 'hand_over' || g.stage === 'game_over');
   const tableBest = showdown ? res.hands[0] : g.my_best;
 
+  syncTurnClock(g.turn);
   const seatsRedrawn = renderSeats(g, you, mySeat, tableBest, showdown);
+  fitTable();
+  if (seatsRedrawn) fitSeats();
+  drawTurnTimer();
   const newDeal = planHoleDeal(g);
   if (seatsRedrawn || newDeal) applyHoleDeal();
   revealFlip(g, you);
@@ -593,7 +823,7 @@ function renderGame() {
     msg = res.type === 'fold'
       ? t('table.fold_win', { name: res.winner_name, amount: fmt(res.amount) })
       : `${t('table.showdown')} ${res.pots.map((p) => p.winners.join(t('and')) + ' +' + fmt(p.amount)).join(' · ')}`;
-    if (g.next_hand_in != null) msg += t('table.next_in', { n: g.next_hand_in });
+    if (g.next_hand_in != null && !(g.next_hand && g.next_hand.final)) msg += t('table.next_in', { n: g.next_hand_in });
   } else if (g.phase && g.phase.name === 'deal') {
     msg = t('table.dealing');
   } else if (g.phase && g.phase.name === 'reveal') {
@@ -638,9 +868,10 @@ const deckTop = () => $('deck').querySelector('.card:last-of-type').getBoundingC
 function flyFromDeck(c, dr, { delay, duration, steps, tilt, scale }) {
   if (!c || !c.animate) return;
   const cr = c.getBoundingClientRect();
-  // screen pixels -> pixels inside the scaled game canvas
-  const dx = (dr.left + dr.width / 2 - (cr.left + cr.width / 2)) / SCALE;
-  const dy = (dr.top + dr.height / 2 - (cr.top + cr.height / 2)) / SCALE;
+  // screen pixels -> the card's own pixels (canvas scaling x the seat's shrink, if any)
+  const f = (c.offsetWidth && cr.width / c.offsetWidth) || SCALE;
+  const dx = (dr.left + dr.width / 2 - (cr.left + cr.width / 2)) / f;
+  const dy = (dr.top + dr.height / 2 - (cr.top + cr.height / 2)) / f;
   c.classList.add('flying'); // shows the card's back until it lands, then it "flips"
   c.animate([
     { transform: `translate(${dx}px, ${dy}px) rotate(${tilt}deg) scale(${scale})` },
@@ -741,7 +972,7 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
   const wonBy = {};
   if (showdown) g.result.hands.forEach((h) => { wonBy[h.id] = h.won; });
   const compact = compactMQ.matches;
-  if (!changed('seats', [g.seats, tableBest, winners, g.my_best, compact])) return false;
+  if (!changed('seats', [g.seats, tableBest, winners, g.my_best, compact, !!g.turn])) return false;
 
   const n = g.seats.length;
   const myIdx = Math.max(0, g.seats.findIndex((s) => s.id === you.id));
@@ -752,7 +983,9 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
   let html = '';
   g.seats.forEach((s, i) => {
     const k = (i - myIdx + n) % n;
-    const ang = (90 + (k * 360) / n) * (Math.PI / 180);
+    // my seat is wider (big cards, my status + bet beside it), so it gets a bigger slice
+    // of the oval and my neighbours sit a little further away
+    const ang = seatAngle(k, n, ME_SLOTS[0]);
     const x = 50 + RX * Math.cos(ang), y = 50 + RY * Math.sin(ang);
     const betPos = `left:calc(${x}% - ${(OX * Math.cos(ang)).toFixed(1)}px);top:calc(${y}% - ${(OY * Math.sin(ang)).toFixed(1)}px)`;
     const isMe = s.id === you.id;
@@ -772,7 +1005,7 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
     else if (wonBy[s.id] > 0 || (winners.includes(s.id) && !showdown)) status = t('seat.winner') + (wonBy[s.id] ? ' +' + fmt(wonBy[s.id]) : '');
     else if (shown) status = rankName(shown.key);
     html += `
-      <div class="${cls}" data-id="${s.id}" style="left:${x}%;top:${y}%">
+      <div class="${cls}" data-id="${s.id}" data-k="${k}" data-n="${n}" data-ang="${ang}" style="left:${x}%;top:${y}%">
         <div class="seat-cards">${cards}</div>
         <div class="seat-box">
           <div class="avatar-wrap"><img src="${avatarUrl(s.avatar)}" alt="">${s.online ? '' : `<span class="off-tag">${esc(t('seat.offline'))}</span>`}</div>
@@ -780,6 +1013,7 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
             <div class="seat-name">${s.bot ? `<b class="bot-tag ${s.bot}" title="${esc(t('bot.' + s.bot))}">BOT</b> ` : ''}${esc(s.name)}${isMe ? ` <small>${esc(t('lobby.you'))}</small>` : ''}</div>
             <div class="seat-chips"><span class="chip-icon"></span>${fmt(s.chips)}</div>
           </div>
+          ${s.is_current && g.turn ? '<div class="turn-timer"></div>' : ''}
           <div class="badges">${badges}</div>
         </div>
         ${isMe
@@ -787,11 +1021,33 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
           : (status ? `<div class="seat-status">${esc(status)}</div>` : '')}
       </div>`;
     // my own bet sits beside my seat box, so my (big) cards can never cover it
-    if (s.bet > 0 && !isMe) html += `<div class="bet" style="${betPos}"><span class="chip-icon"></span>${fmt(s.bet)}</div>`;
+    if (s.bet > 0 && !isMe) html += `<div class="bet" data-for="${s.id}" style="${betPos}"><span class="chip-icon"></span>${fmt(s.bet)}</div>`;
   });
   $('seats').innerHTML = html;
   return true;
 }
+
+// ---- turn timer: the server says how much time the current player has left; the circle is
+// redrawn a few times a second but only in TURN_STEPS chunks (deliberately choppy, like the deals)
+const TURN_STEPS = 12;
+let turnClock = null; // {seq, end (performance.now ms), total}
+
+function syncTurnClock(turn) {
+  if (!turn) { turnClock = null; return; }
+  const end = performance.now() + turn.ms_left;
+  // same turn: keep the old end time unless it drifted (stops the circle jumping on every poll)
+  if (turnClock && turnClock.seq === turn.seq && Math.abs(turnClock.end - end) < 600) return;
+  turnClock = { seq: turn.seq, end, total: turn.ms_total };
+}
+
+function drawTurnTimer() {
+  const el = document.querySelector('#seats .turn-timer');
+  if (!el || !turnClock) return;
+  const frac = Math.min(1, Math.max(0, (turnClock.end - performance.now()) / turnClock.total));
+  const p = (Math.ceil(frac * TURN_STEPS) / TURN_STEPS).toFixed(3);
+  if (el.dataset.p !== p) { el.dataset.p = p; el.style.setProperty('--p', p); }
+}
+setInterval(drawTurnTimer, 250);
 
 function bestLine(best) {
   if (!best) return '';
@@ -882,6 +1138,21 @@ function renderActionBar(g, mySeat) {
   }));
 }
 
+// Open / close the log or rankings corner panel. Only one is open at a time, so on a phone
+// they never cover each other (or the whole table).
+function expandPanel(name, on) {
+  if (name === 'log') { logExpanded = on; if (on) ranksExpanded = false; }
+  else { ranksExpanded = on; if (on) logExpanded = false; }
+  sigs.log = null;
+  if (STATE && STATE.log) renderLog();
+  renderRanksPanel();
+}
+
+function renderRanksPanel() {
+  $('ranks-panel').classList.toggle('expanded', ranksExpanded);
+  $('ranks-toggle').textContent = ranksExpanded ? '▼' : '▲';
+}
+
 function renderLog() {
   const log = STATE.log;
   const compact = compactMQ.matches;
@@ -907,8 +1178,9 @@ function renderResult(g, showdown) {
   const panel = $('result-panel');
   const res = g.result;
   const show = showdown && dismissedResult !== res.hand_no && g.stage !== 'game_over';
-  if (!changed('result', [show, res, g.next_hand_in])) return;
-  panel.classList.toggle('hidden', !show);
+  syncNextHandClock(show ? g.next_hand : null);
+  if (!changed('result', [show, res, !!g.next_hand])) { drawNextHandBar(); return; }
+  $('result-overlay').classList.toggle('hidden', !show);
   if (!show) return;
   const rows = res.hands.map((h) => `
     <div class="rp-row ${h.won > 0 ? 'won' : ''}">
@@ -926,9 +1198,30 @@ function renderResult(g, showdown) {
     <div class="rp-list">${rows}</div>
     <div class="rp-pots">${pots}</div>
     <div class="rp-note">${esc(t('res.note'))}</div>
-    ${g.next_hand_in != null ? `<div class="rp-foot">${esc(t('res.next', { n: g.next_hand_in }))}</div>` : ''}`;
+    ${g.next_hand ? `<div class="rp-foot"><span class="rp-next"></span><div class="rp-bar"><i></i></div></div>` : ''}`;
   $('rp-close').addEventListener('click', () => { dismissedResult = res.hand_no; sigs.result = null; renderResult(g, showdown); });
+  drawNextHandBar();
 }
+
+// "Next hand in Ns" + a bar that drains in a few chunky steps (same style as the turn timer)
+let nextHandClock = null; // {end (performance.now ms), total}
+function syncNextHandClock(nh) {
+  if (!nh) { nextHandClock = null; return; }
+  const end = performance.now() + nh.ms_left;
+  if (nextHandClock && Math.abs(nextHandClock.end - end) < 600) return; // keep it steady between polls
+  nextHandClock = { end, total: nh.ms_total, final: nh.final };
+}
+function drawNextHandBar() {
+  const bar = document.querySelector('#result-panel .rp-bar');
+  if (!bar || !nextHandClock) return;
+  const left = Math.max(0, nextHandClock.end - performance.now());
+  const p = (Math.ceil((left / nextHandClock.total) * TURN_STEPS) / TURN_STEPS).toFixed(3);
+  if (bar.dataset.p !== p) { bar.dataset.p = p; bar.style.setProperty('--p', p); }
+  const txt = t(nextHandClock.final ? 'res.final' : 'res.next', { n: Math.ceil(left / 1000) });
+  const label = document.querySelector('#result-panel .rp-next');
+  if (label.textContent !== txt) label.textContent = txt;
+}
+setInterval(drawNextHandBar, 250);
 
 function renderGameOver(g, you) {
   const panel = $('gameover-panel');
@@ -944,6 +1237,62 @@ function renderGameOver(g, you) {
       ${you.can_manage ? `<button class="btn primary big" id="go-lobby">${esc(t('over.back'))}</button>` : `<div class="hint">${esc(t('over.wait'))}</div>`}
     </div>`;
   if (you.can_manage) $('go-lobby').addEventListener('click', () => api('/api/end', { token: TOKEN }).catch(toastErr));
+}
+
+// ---- Layout check ----------------------------------------------------------------
+// Lists every pair of table elements closer than MIN_GAP (in design px, i.e. before the
+// dynamic scaling). Parts of the same seat may touch (cards rest on the seat box) and pop-ups
+// drawn over the table are ignored. Open the page with ?debug=layout to outline problems in red.
+const MIN_GAP = 2;
+function layoutParts() {
+  const parts = [];
+  const add = (el, group, name) => {
+    if (!el || !el.offsetParent) return;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || +cs.opacity === 0) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    parts.push({ el, group, name, r });
+  };
+  const q = (s) => document.querySelector(s);
+  add(q('#screen-game .topbar'), 'topbar', 'topbar');
+  if (!$('log-panel').classList.contains('expanded')) add($('log-panel'), 'log', 'log');
+  if (!$('ranks-panel').classList.contains('expanded')) add($('ranks-panel'), 'ranks', 'ranks');
+  add($('action-bar'), 'bar', 'action-bar');
+  if ($('pot').textContent.trim() && !$('pot').classList.contains('off-table')) add($('pot'), 'pot', 'pot');
+  add($('deck'), 'deck', 'deck');
+  add(q('#deck .deck-label'), 'deck', 'deck-label');
+  add($('community'), 'board', 'board');
+  if ($('table-msg').textContent.trim()) add($('table-msg'), 'msg', 'table-msg');
+  document.querySelectorAll('#seats .seat').forEach((seat) => {
+    const id = 'seat:' + seat.dataset.id;
+    add(seat.querySelector('.seat-box'), id, id + ' box');
+    if (seat.querySelector('.seat-cards .card')) add(seat.querySelector('.seat-cards'), id, id + ' cards');
+    seat.querySelectorAll('.seat-status, .me-bet').forEach((e) => add(e, id, id + ' ' + (e.classList.contains('bet') ? 'bet' : 'status')));
+  });
+  document.querySelectorAll('#seats > .bet').forEach((e, i) => add(e, 'bet' + i, 'bet ' + e.textContent.trim()));
+  return parts;
+}
+function layoutCheck(minGap = MIN_GAP) {
+  const parts = layoutParts(), issues = [];
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i], b = parts[j];
+      if (a.group === b.group) continue;
+      const dx = Math.max(b.r.left - a.r.right, a.r.left - b.r.right);
+      const dy = Math.max(b.r.top - a.r.bottom, a.r.top - b.r.bottom);
+      const gap = Math.max(dx, dy) / SCALE; // negative = overlapping
+      if (gap < minGap) issues.push({ a: a.name, b: b.name, gap: Math.round(gap * 10) / 10, ea: a.el, eb: b.el });
+    }
+  }
+  return issues;
+}
+window.layoutCheck = layoutCheck;
+if (/[?&]debug=layout/.test(location.search)) {
+  setInterval(() => {
+    document.querySelectorAll('.layout-bad').forEach((e) => e.classList.remove('layout-bad'));
+    if (document.body.dataset.screen === 'game') layoutCheck().forEach((x) => { x.ea.classList.add('layout-bad'); x.eb.classList.add('layout-bad'); });
+  }, 500);
 }
 
 init();

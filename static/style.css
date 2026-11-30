@@ -1,4 +1,8 @@
 :root {
+  /* space taken by an iPhone's notch / Dynamic Island in landscape (0 elsewhere). Used on BOTH
+     sides by centred pop-ups, so they stay centred and clear the island whichever way the
+     phone is turned. */
+  --safe-x: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --bg: #0d1a14;
   --bg2: #13251c;
   --panel: rgba(16, 28, 22, 0.94);
@@ -65,6 +69,13 @@ input {
 }
 input:focus { outline: none; border-color: var(--gold); }
 input:disabled { opacity: .75; }
+select {
+  font: inherit; color: var(--text); background: #0b1510; margin-top: 5px; font-size: 16px;
+  border: 2px solid #3b5b45; border-radius: 9px; padding: 8px 9px; width: 100%;
+}
+select:focus { outline: none; border-color: var(--gold); }
+select:disabled { opacity: .75; }
+.turn-hint { margin: -6px 0 10px; }
 .field { display: block; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
 .field input { margin-top: 5px; font-size: 16px; }
 .field-label { font-size: 13px; color: var(--muted); margin: 6px 0 8px; }
@@ -76,7 +87,7 @@ input:disabled { opacity: .75; }
 .suit-h { color: var(--red); }
 
 /* ---------------- join */
-#screen-join { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+#screen-join { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px calc(16px + var(--safe-x)); }
 .join-card { width: 100%; max-width: 520px; text-align: center; }
 .join-card .sub { color: var(--muted); margin: 4px 0 18px; }
 .join-card .field, .join-card .field-label { text-align: left; }
@@ -207,7 +218,9 @@ input:disabled { opacity: .75; }
 
 /* ---------------- seats */
 #seats { position: absolute; inset: 0; pointer-events: none; }
-.seat { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; pointer-events: auto; z-index: 3; }
+.seat { position: absolute; transform: translate(-50%, -50%); transform-origin: 0 0; display: flex; flex-direction: column; align-items: center; pointer-events: auto; z-index: 3; }
+/* (transform-origin 0 0 = the seat's anchor point, so a seat shrunk by fitSeats() stays centred on it) */
+.deck.no-room, .table-msg.no-room { visibility: hidden; }
 .seat-cards { display: flex; gap: 3px; height: 50px; align-items: flex-end; margin-bottom: -8px; z-index: 1; }
 .seat-cards .card:not(.big) { width: 36px; height: 50px; }
 .seat-cards .card:not(.big) .cs { font-size: 20px; }
@@ -235,6 +248,12 @@ input:disabled { opacity: .75; }
 .seat.current .seat-box { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245,197,66,.35), 0 0 22px rgba(245,197,66,.7); animation: turn 1s infinite alternate; }
 @keyframes turn { from { box-shadow: 0 0 0 2px rgba(245,197,66,.25), 0 0 10px rgba(245,197,66,.4); } to { box-shadow: 0 0 0 4px rgba(245,197,66,.5), 0 0 26px rgba(245,197,66,.9); } }
 .seat.me .seat-box { border-color: #8fd1a6; }
+/* turn timer: a small white disc beside the player's name that empties (in a few chunky steps) */
+.turn-timer {
+  --p: 1; flex: none; width: 18px; height: 18px; border-radius: 50%;
+  background: conic-gradient(#fff calc(var(--p) * 360deg), rgba(255,255,255,.12) 0);
+  box-shadow: 0 0 0 2px rgba(0,0,0,.5), 0 0 7px rgba(255,255,255,.45);
+}
 .seat.folded .seat-box, .seat.folded .seat-cards { opacity: .45; }
 .seat.busted { filter: grayscale(1); opacity: .45; }
 .seat.allin .seat-status { background: var(--red); }
@@ -279,6 +298,20 @@ input:disabled { opacity: .75; }
 .log-panel { left: 10px; width: 300px; }
 .log-list { font-size: 12px; max-height: 92px; overflow: hidden; }
 .log-panel.expanded .log-list { max-height: min(60vh, 520px); overflow-y: auto; }
+/* an open panel never grows past the top bar (percentages = the scaled game canvas,
+   not the real screen, so the header with its buttons always stays visible) */
+.corner-panel.expanded { display: flex; flex-direction: column; max-height: calc(100% - 64px); z-index: 12; }
+.corner-panel.expanded .log-list { flex: 1 1 auto; min-height: 0; }
+.ranks-toggle { display: none; }
+/* big close button beside an open panel: right of the log, left of the rankings */
+.panel-close {
+  display: none; position: absolute; top: 0; width: 38px; height: 38px; border-radius: 50%;
+  border: 2px solid #fff; background: var(--red); color: #fff; font-size: 18px; font-weight: 900;
+  cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.6); place-items: center; padding: 0; line-height: 1;
+}
+.corner-panel.expanded .panel-close { display: grid; }
+.log-panel .panel-close { left: calc(100% + 8px); }
+.ranks-panel .panel-close { right: calc(100% + 8px); }
 .log-item { padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.05); line-height: 1.3; }
 .log-item .t { color: #6f8a77; margin-right: 6px; font-family: Consolas, monospace; font-size: 11px; }
 .log-item.sep { color: var(--gold); font-weight: 700; }
@@ -297,9 +330,18 @@ input:disabled { opacity: .75; }
 .rank-row.hit .rank-name::after { content: var(--you-label, "  ◀ you"); font-size: 10px; }
 
 /* ---------------- showdown result */
+/* centred over the table, inside the area the Dynamic Island / notch can't reach;
+   the table is dimmed a little behind it (clicks still pass through the dimming) */
+.result-overlay {
+  position: absolute; left: 0; right: 0; top: 44px; bottom: 0; z-index: 8;
+  display: grid; place-items: center; pointer-events: none;
+  padding: 14px calc(14px + var(--safe-x)) max(14px, env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, .38); animation: rp-in .25s ease;
+}
+@keyframes rp-in { from { opacity: 0; } to { opacity: 1; } }
 .result-panel {
-  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 8;
-  width: min(760px, calc(100% - 24px)); max-height: calc(100% - 230px); overflow-y: auto;
+  position: relative; pointer-events: auto;
+  width: min(760px, 100%); max-height: 100%; overflow-y: auto;
   background: rgba(10, 20, 15, .96); border: 2px solid var(--gold-dark); border-radius: 14px; padding: 10px 14px;
   box-shadow: 0 16px 40px rgba(0,0,0,.7);
 }
@@ -320,9 +362,12 @@ input:disabled { opacity: .75; }
 .rp-pot b { color: var(--gold); }
 .rp-pot .why { color: #cfe3d4; font-size: 12px; margin-left: 10px; }
 .rp-note { margin-top: 6px; font-size: 11px; color: var(--muted); }
-.rp-foot { margin-top: 6px; text-align: center; font-weight: 700; color: var(--gold); }
+.rp-foot { margin-top: 8px; text-align: center; font-weight: 700; color: var(--gold); }
+.rp-bar { --p: 1; height: 6px; margin-top: 5px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.rp-bar i { display: block; height: 100%; width: calc(var(--p) * 100%); background: var(--gold); border-radius: 3px; }
 
-.gameover { position: absolute; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 20; }
+.gameover { position: absolute; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 20;
+  padding: 16px calc(16px + var(--safe-x)); }
 .go-card { text-align: center; min-width: 300px; }
 .go-card img { width: 100px; height: 100px; border-radius: 50%; border: 4px solid var(--gold); margin: 12px 0 6px; object-fit: cover; }
 .go-title { font-size: 28px; font-weight: 900; color: var(--gold); }
@@ -330,14 +375,15 @@ input:disabled { opacity: .75; }
 .go-card .btn { margin-top: 16px; }
 
 /* ---------------- modal + toast */
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 50;
+  padding: max(16px, env(safe-area-inset-top)) calc(16px + var(--safe-x)) max(16px, env(safe-area-inset-bottom)); }
 .modal-card { width: 100%; max-width: 480px; }
 .kicked-card { text-align: center; max-width: 380px; }
 .kicked-card h2 { color: #ff7b7b; font-size: 22px; }
 .kicked-icon { font-size: 44px; margin-bottom: 6px; }
 .kicked-card .btn { margin-top: 14px; min-width: 120px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.toast { position: fixed; top: 54px; left: 50%; transform: translateX(-50%); background: #7a1e1e; border: 2px solid #e06666; color: #fff; padding: 9px 18px; border-radius: 10px; z-index: 100; box-shadow: 0 8px 20px rgba(0,0,0,.5); max-width: calc(100% - 32px); }
+.toast { position: fixed; top: 54px; left: 50%; transform: translateX(-50%); background: #7a1e1e; border: 2px solid #e06666; color: #fff; padding: 9px 18px; border-radius: 10px; z-index: 100; box-shadow: 0 8px 20px rgba(0,0,0,.5); max-width: calc(100% - 32px - 2 * var(--safe-x)); }
 .toast.good { background: #1e6a3b; border-color: #6fe09a; }
 
 /* ---------------- touch basics */
@@ -356,7 +402,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .rank-row { padding: 0 5px; font-size: 11px; }
   .corner-head { margin-bottom: 3px; }
   .log-panel { width: 240px; }
-  .action-bar { width: calc(100% - 500px); min-width: 300px; }
+  .action-bar { width: calc(100% - 520px); min-width: 300px; } /* log is 10+240px: leaves a 10px gap */
   .seat-box { min-width: 120px; }
   .seat-name { max-width: 80px; }
 }
@@ -425,6 +471,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .chip-icon { width: 10px; height: 10px; }
   .badges { top: -11px; right: -4px; }
   .badge { width: 16px; height: 16px; font-size: 8px; }
+  .turn-timer { width: 12px; height: 12px; box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 0 5px rgba(255,255,255,.45); }
   .badge.dealer { font-size: 9px; border-width: 1px; }
   .bot-tag { font-size: 7px; padding: 0 3px; }
   .seat-status { font-size: 9px; padding: 1px 6px; margin: 0; position: absolute; top: calc(100% - 3px); left: 50%; transform: translateX(-50%); }
@@ -444,8 +491,24 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .log-item { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .log-panel.expanded .log-item { white-space: normal; }
   .log-item .t { display: none; }
-  .log-panel.expanded { width: min(420px, 60vw); z-index: 12; }
-  .log-panel.expanded .log-list { max-height: calc(100vh - 90px); }
+  .log-panel.expanded { width: min(420px, 60%); max-height: calc(100% - 30px - 8px - max(4px, env(safe-area-inset-bottom))); }
+  .log-panel.expanded .log-list { max-height: none; }
+  .panel-close { width: 30px; height: 30px; font-size: 15px; }
+  .log-panel .panel-close { left: calc(100% + 6px); }
+  .ranks-panel .panel-close { right: calc(100% + 6px); }
+
+  /* rankings: tap ▲ to open it with the example cards */
+  .ranks-toggle { display: block; position: absolute; top: 3px; right: 4px; padding: 0 5px; font-size: 8px; line-height: 12px; border-radius: 4px; }
+  .ranks-panel .corner-head { padding-right: 22px; }
+  .ranks-panel .corner-head { gap: 3px; letter-spacing: 0; font-size: 9px; }
+  .ranks-panel .corner-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ranks-panel.expanded { width: 236px; max-height: calc(100% - 30px - 8px - max(4px, env(safe-area-inset-bottom))); }
+  /* the list scrolls, not the panel - a scrolling panel would clip the close button beside it */
+  .ranks-panel.expanded #ranks-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .ranks-panel.expanded .rank-ex { display: flex; }
+  .ranks-panel.expanded .rank-row { font-size: 11px; gap: 5px; line-height: 1.55; }
+  .ranks-panel.expanded .rank-no { width: 13px; font-size: 9px; }
+  .ranks-panel.expanded .mini { font-size: 9px; min-width: 17px; padding: 0 1px; }
 
   .ranks-panel { right: var(--gutter-r); width: 120px; max-height: none; overflow: visible; }
   .rank-ex { display: none; }
@@ -472,7 +535,10 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .raise-row [data-q="0.75"] { display: none; }
 
   /* showdown */
-  .result-panel { top: 34px; width: calc(100% - 12px); max-height: calc(100% - 40px); padding: 6px 8px; border-radius: 10px; }
+  .result-overlay { top: 30px; padding: 6px calc(8px + var(--safe-x)) max(6px, env(safe-area-inset-bottom)); }
+  .result-panel { width: fit-content; max-width: 100%; padding: 6px 10px; border-radius: 10px; }
+  .rp-bar { height: 4px; margin-top: 3px; }
+  .rp-foot { margin-top: 4px; font-size: 12px; }
   .rp-head { font-size: 13px; margin-bottom: 3px; }
   .rp-board { margin-bottom: 4px; }
   .rp-list { gap: 3px; }
@@ -508,6 +574,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
 @media (orientation: landscape) and (max-height: 540px) and (max-width: 700px) {
   .log-panel { width: 140px; }
   .ranks-panel { width: 112px; }
+  .ranks-panel:not(.expanded) .corner-head { font-size: 8px; }
   .table-area { left: calc(var(--gutter-l) + 116px); right: calc(var(--gutter-r) + 116px); }
   .action-bar { left: calc(var(--gutter-l) + 146px); right: calc(var(--gutter-r) + 118px); }
   #blind-info { display: none; }
@@ -732,4 +799,31 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .deck.pos-right { left: calc(50% + var(--cw) + var(--pot-gap) + 4px); }
   .deck.pos-left { right: calc(50% + var(--cw) + var(--pot-gap) + 4px); }
   .deck.pos-top { bottom: calc(50% + var(--ch) + var(--pot-gap) + 12px); }
+}
+
+/* ?debug=layout: elements that touch or overlap (see layoutCheck in app.js) */
+.layout-bad { outline: 2px solid #ff2d55 !important; outline-offset: 0; }
+
+/* =====================================================================
+   Lobby PIN: set/change window, lobby chip (the PIN box itself is lock.html)
+   ===================================================================== */
+.pin-lock { font-size: 40px; margin: 6px 0 2px; }
+.pin-input {
+  display: block; width: 190px; margin: 6px auto 0; text-align: center;
+  font-size: 34px; font-weight: 800; letter-spacing: 14px; padding: 8px 0 8px 14px;
+  font-family: Consolas, monospace;
+}
+.pin-input:disabled { opacity: .4; }
+.setpin-card { text-align: center; max-width: 400px; }
+.setpin-card .hint { margin: 6px 0 12px; }
+.pin-chip {
+  display: flex; align-items: center; gap: 6px; background: #0b1510; border: 2px solid var(--gold-dark);
+  border-radius: 30px; padding: 6px 14px; font-size: 14px; color: var(--muted);
+}
+.pin-chip b { color: var(--gold); font-family: Consolas, monospace; font-size: 18px; letter-spacing: 3px; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .pin-lock { font-size: 24px; margin: 0; }
+  .pin-input { font-size: 24px; width: 150px; padding: 3px 0 3px 12px; }
+  .pin-chip { padding: 3px 10px; font-size: 12px; }
+  .pin-chip b { font-size: 15px; }
 }

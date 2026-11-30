@@ -14,6 +14,16 @@ a decision with its own style:
                  bets as strength.
 
 Bots only ever choose from the legal actions the table offers (see `_legalize`).
+
+Bots also know about the turn timer and use it in their own way (see `think_time`):
+
+  Casual       - impulsive: usually acts in 1-3 s, but sometimes gets distracted and takes
+                 most of the clock - and once in a while even lets it run out.
+  Experienced  - steady: quick on easy spots, takes a few more seconds on big decisions,
+                 never uses more than about 60% of the clock.
+  Veteran      - no timing tells: the same calm rhythm whatever its cards, tanks on big
+                 decisions (and sometimes on easy ones, to stay unreadable), and always acts
+                 a couple of seconds before the clock runs out.
 """
 import random
 from collections import Counter
@@ -22,11 +32,11 @@ from poker import RANKS, SUITS, VALUE
 
 DIFFICULTIES = {
     "casual": {"name": "Casual", "desc": "Loose and passive - calls a lot, rarely bluffs",
-               "iters": 150, "noise": 0.15, "think": (0.6, 1.4)},
+               "iters": 150, "noise": 0.15},
     "experienced": {"name": "Experienced", "desc": "Solid, tight-aggressive, plays the odds",
-                    "iters": 350, "noise": 0.03, "think": (0.8, 1.8)},
+                    "iters": 350, "noise": 0.03},
     "veteran": {"name": "Veteran", "desc": "Tricky pro - position, traps, bluffs and reads",
-                "iters": 700, "noise": 0.0, "think": (0.9, 2.2)},
+                "iters": 700, "noise": 0.0},
 }
 
 BOT_NAMES = {
@@ -113,9 +123,47 @@ def equity(hole, board, n_opp, iters, rng=random):
 
 # --------------------------------------------------------------------------- decisions
 
-def think_time(difficulty, rng=random):
-    lo, hi = DIFFICULTIES.get(difficulty, DIFFICULTIES["casual"])["think"]
-    return rng.uniform(lo, hi)
+NO_TIMER_CLOCK = 20  # with the turn timer off, bots pace themselves as if they had this long
+
+
+def _spot(v):
+    """How hard the decision looks before thinking about the cards: easy / normal / big."""
+    to_call, stack, pot = v["to_call"], max(1, v["stack"]), max(1, v["pot"])
+    if to_call == 0:
+        return "easy"
+    if to_call >= 0.35 * stack or (v["stage"] != "preflop" and to_call >= 0.75 * pot):
+        return "big"
+    if to_call <= 0.05 * stack:
+        return "easy"
+    return "normal"
+
+
+def think_time(difficulty, v, time_left=None, rng=random):
+    """Seconds this bot takes before acting, or None to let the turn timer run out
+    (the table then checks or folds for it). v: the legal-actions view of the table
+    (to_call, stack, pot, stage). time_left: seconds on the clock (None = no timer)."""
+    clock = time_left if time_left else NO_TIMER_CLOCK
+    pace = min(clock, 30)  # even with a long clock, tanking stays watchable
+    spot = _spot(v)
+    u = rng.uniform
+    if difficulty == "veteran":
+        if spot == "big" or rng.random() < 0.10:      # tank (sometimes just to hide tells)
+            t = u(0.45, 0.8) * pace if spot == "big" else u(0.35, 0.6) * pace
+        else:
+            t = u(2.5, 5.0)                            # same rhythm with any cards
+        cap = clock - 2.5
+    elif difficulty == "experienced":
+        t = {"easy": u(1.2, 3.0), "normal": u(2.5, 5.0), "big": u(5.0, 9.0)}[spot]
+        cap = 0.6 * pace
+    else:  # casual
+        if time_left and rng.random() < 0.02:
+            return None                                # "oops, wasn't paying attention"
+        if rng.random() < 0.15:
+            t = u(0.4, 0.85) * pace                    # distracted
+        else:
+            t = u(1.0, 3.0) + (u(1.0, 3.0) if spot == "big" else 0)
+        cap = clock - 1.0
+    return max(0.6, min(t, cap))
 
 
 def decide(v, rng=random):

@@ -2,7 +2,7 @@
 
 A complete **Texas Hold'em poker game you host on your own computer**. Friends on the same Wi-Fi / local network join from any browser — PC, laptop or phone. No accounts, no internet, nothing to install: it ships with a **portable Python**, so you just double-click `start_poker.bat`.
 
-Play with friends, fill empty seats with **bots of three difficulty levels**, and switch between **English and Vietnamese** (Tiếng Việt).
+Play with friends, fill empty seats with **bots of three difficulty levels**.
 
 ![Game table](docs/screenshots/game.png)
 
@@ -13,6 +13,7 @@ Play with friends, fill empty seats with **bots of three difficulty levels**, an
 ### 🃏 Real Texas Hold'em
 - Full rules: rotating **dealer button**, **small / big blinds** (heads-up rule included), four betting rounds — **Pre-flop, Flop, Turn, River** — and the **Showdown**.
 - **Fold, Check, Call, Bet, Raise, All-in**, correct **minimum raises**, **side pots** for all-ins, uncalled bets returned, split pots with odd chips handled.
+- **Turn timer** (Off / 15 / 20 / 30 / 45 s, set by the host): a small white circle beside the active player empties as time runs out; when it's empty the player automatically checks, or folds if facing a bet.
 - **2 to 10 players** (the Texas Hold'em limits). Players who run out of chips can only watch; the last player with chips wins.
 - Proper hand evaluation (best 5 of 7 cards) for all 10 hand ranks, from Royal Flush down to High Card, with kickers.
 
@@ -31,6 +32,7 @@ Play with friends, fill empty seats with **bots of three difficulty levels**, an
 ![Showdown](docs/screenshots/showdown.png)
 
 ### 🏠 Lobby
+- **Lobby PIN code**: the first player on the server PC chooses a 4-digit PIN. Until a device enters it, the server sends it nothing but a bare PIN box - no game name, page, scripts, images or data - so nobody can tell what is behind it. Everyone in the lobby can see the PIN to share it, and the host can **Change PIN code** at any time (players already in the lobby stay). 5 wrong tries lock that device out for 30 seconds, doubling each time; kicked players have to enter the PIN again.
 - Shows every player's **name, avatar and local IP**, with 10 seats.
 - **Same starting chips for everyone**, plus small/big blinds, with a list of **popular tournament stacks** (WSOP Main Event 60,000 · Deep-stack 30,000 · Live tournament 20,000 · Online MTT 10,000 · Home game 5,000 · Sit & Go 1,500 · Turbo 500) — click one to apply it.
 - **Host controls**: the player on the server PC is the host by default and can **Transfer Host** to another real player. The host changes settings, presses **START**, adds/removes bots and kicks players (kicked players see *"You have been kicked"*).
@@ -41,16 +43,11 @@ Play with friends, fill empty seats with **bots of three difficulty levels**, an
 ### 🤖 Bots
 Fill any open seat with a computer player. Bots follow exactly the same rules and only choose legal moves. They estimate their winning chances with a quick Monte Carlo simulation, then play in their own style:
 
-| Level | Style |
-|---|---|
-| **Casual** | Loose and passive — calls too often, rarely raises, misjudges its hand now and then |
-| **Experienced** | Solid and tight — plays by pot odds, value-bets, bluffs a little, respects big bets |
-| **Veteran** | Tricky — uses position and stack size, push/fold when short, slow-plays monsters, semi-bluffs and bluff-raises |
-
-### 🌏 English & Tiếng Việt
-Pick a language with the flag buttons on the start screen. **Everything** is translated — buttons, log, hand names, showdown explanations, errors, the How To Play guide. The Vietnamese text uses the poker terms Vietnamese players actually use: *Thùng phá sảnh, Tứ quý, Cù lũ, Thùng, Sảnh, Sám cô, Thú, Đôi, Mậu thầu* · *Bỏ bài, Xem bài, Theo, Cược, Tố, Tất tay* · *mù nhỏ / mù lớn* (Pre-flop / Flop / Turn / River stay in English, as Vietnamese players say them).
-
-![Vietnamese](docs/screenshots/game-vi.png)
+| Level | Style | On the clock |
+|---|---|---|
+| **Casual** | Loose and passive — calls too often, rarely raises, misjudges its hand now and then | Acts fast, but sometimes gets distracted and uses most of the timer — and once in a while lets it run out |
+| **Experienced** | Solid and tight — plays by pot odds, value-bets, bluffs a little, respects big bets | Quick on easy spots, a few seconds longer on big decisions |
+| **Veteran** | Tricky — uses position and stack size, push/fold when short, slow-plays monsters, semi-bluffs and bluff-raises | Same calm rhythm with any cards (no timing tells), tanks on big decisions, never runs out of time |
 
 ### 📱 Phones
 - Phones play in **landscape** (a "turn your phone sideways" screen appears in portrait).
@@ -70,8 +67,9 @@ Pick a language with the flag buttons on the start screen. **Everything** is tra
    On this computer:      http://localhost:8000
    From other computers:  http://192.168.1.23:8000
    ```
-4. Open the first address on the server PC. Everyone else on the same network opens the second one (phones too).
-5. Press **Ctrl+C** in the console to stop the server.
+4. Open the first address on the server PC, join, and **choose the lobby PIN** (4 digits) when asked.
+5. Everyone else on the same network opens the second address (phones too) and enters the PIN.
+6. Press **Ctrl+C** in the console to stop the server.
 
 > **Windows Firewall:** the first time, Windows may ask whether `python.exe` may accept network connections — allow it on **Private networks**, otherwise other devices can't connect.
 
@@ -100,9 +98,10 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 | `server.py` | Web server, lobby, hosting/permissions, bots' turns, game state API — Python standard library only |
 | `poker.py` | Game rules: deck, hand evaluator, betting, side pots, and the hand timeline (banners → dealing → betting → showdown) |
 | `bots.py` | Computer players: fast 7-card evaluator, Monte Carlo equity, the three play styles |
+| `lock.html` | The bare PIN box shown to devices that haven't entered the lobby PIN |
 | `static/index.html` | The single-page web app |
 | `static/app.js` | Client: lobby, table, animations, scaling, polling the server |
-| `static/i18n.js` | All on-screen text in English and Vietnamese + hand/log wording |
+| `static/i18n.js` | All on-screen text + hand/log wording |
 | `static/style.css` | Styling, including the phone layout |
 | `avatars/` | Avatar images |
 | `python/` | Portable Windows Python 3.14 (official *embeddable* package) |
@@ -112,7 +111,7 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 - The server (`server.py`) is a small threaded HTTP server built only on the Python standard library. Browsers poll `/api/state` a few times per second and send moves with `POST /api/...`.
 - The server is the single source of truth: it shuffles, deals, validates every action, runs the bots and drives a **per-hand timeline** (stage banner → dealer animation → betting). Each client receives the current phase and how far into it the table is, so animations line up on every screen.
 - Each player only ever receives their own hole cards until the showdown.
-- Text is never sent as finished sentences: the server sends message keys and data, and each browser writes them in its chosen language.
+- Text is never sent as finished sentences: the server sends message keys and data, and each browser writes the sentences itself.
 
 ### Development notes
 - No build step and no dependencies — edit the files and refresh the browser (restart the server after changing Python files).
@@ -130,4 +129,3 @@ The bundled portable Python in `python/` is not covered by this license; it keep
 ## 📄 Credits
 
 - Portable Python: the official Windows embeddable package from [python.org](https://www.python.org/), distributed under the PSF License (see `python/LICENSE.txt`).
-- Vietnamese poker terminology based on common Vietnamese rule guides and player usage.
