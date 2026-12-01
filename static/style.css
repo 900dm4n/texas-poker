@@ -291,6 +291,11 @@ select:disabled { opacity: .75; }
 .chip-icon { width: 14px; height: 14px; border-radius: 50%; display: inline-block; flex: none;
   background: radial-gradient(circle, #fff 0 25%, #d33 26% 60%, #fff 61% 68%, #d33 69%); box-shadow: 0 1px 2px rgba(0,0,0,.6); }
 
+/* sound on / off */
+.sound-btn, .music-btn { min-width: 38px; padding-left: 8px; padding-right: 8px; font-size: 16px; line-height: 1; }
+.topbar .sound-btn { min-width: 30px; font-size: 14px; }
+.sound-btn.muted, .music-btn.muted { opacity: .55; }
+
 /* ?debug=perf readout */
 #perf-box { position: fixed; left: calc(6px + var(--safe-x, 0px)); top: 46px; z-index: 300; pointer-events: none;
   white-space: pre; font: 11px/1.35 Consolas, monospace; color: #b8f5c8; background: rgba(0,0,0,.72);

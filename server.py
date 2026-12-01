@@ -29,6 +29,8 @@ import bots  # noqa: E402
 
 STATIC_DIR = os.path.join(BASE, "static")
 AVATAR_DIR = os.path.join(BASE, "avatars")
+PACK_SFX_DIR = os.path.join(BASE, "sfx_mp3")      # optional local sound pack
+PACK_MUSIC_DIR = os.path.join(BASE, "music_midi")
 AVATAR_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp")
 
 MIN_PLAYERS = 2    # Texas Hold'em needs at least 2 players...
@@ -135,6 +137,17 @@ def lan_ips():
     return [ip for ip in ips if not ip.startswith("127.")]
 
 
+def sound_pack():
+    """The optional local sound pack: sfx_mp3/*.mp3 and music_midi/*.mid next to server.py.
+    Not part of the project (git-ignored) - the built-in sounds are used without it."""
+    def names(folder, ext):
+        try:
+            return sorted(f[:-len(ext)] for f in os.listdir(folder) if f.lower().endswith(ext))
+        except OSError:
+            return []
+    return {"sfx": names(PACK_SFX_DIR, ".mp3"), "music": names(PACK_MUSIC_DIR, ".mid")}
+
+
 def list_avatars():
     os.makedirs(AVATAR_DIR, exist_ok=True)
     return sorted(f for f in os.listdir(AVATAR_DIR) if f.lower().endswith(AVATAR_EXT))
@@ -197,7 +210,9 @@ class App:
         except (KeyError, IndexError):
             msg = tmpl
         self.log_seq += 1
-        self.log_entries.append({"n": self.log_seq, "t": time.strftime("%H:%M:%S"), "k": key, "a": args, "msg": msg})
+        # ms: exactly when it happened (server clock) - browsers time the move's sound from it
+        self.log_entries.append({"n": self.log_seq, "t": time.strftime("%H:%M:%S"), "ms": int(time.time() * 1000),
+                                 "k": key, "a": args, "msg": msg})
         del self.log_entries[:-1000]
 
     def _player(self, token):
@@ -848,6 +863,12 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "image/svg+xml"
         elif path.endswith(".webp"):
             ctype = "image/webp"
+        elif path.endswith(".wav"):
+            ctype = "audio/wav"
+        elif path.endswith(".mp3"):
+            ctype = "audio/mpeg"
+        elif path.endswith(".mid"):
+            ctype = "audio/midi"
         elif path.endswith(".js"):
             ctype = "text/javascript; charset=utf-8"
         elif path.endswith((".css", ".html")):
@@ -889,15 +910,19 @@ class Handler(BaseHTTPRequestHandler):
             # until the file changes; card pictures never change; anything else is checked
             if "v=" in url.query:
                 cache = "public, max-age=31536000, immutable"
-            elif rel.startswith("cards/"):
+            elif rel.startswith(("cards/", "sounds/")):  # card pictures and sounds never change
                 cache = "public, max-age=604800"
             else:
                 cache = "no-cache"
             return self._file(STATIC_DIR, rel, cache)
         if path.startswith("/avatars/"):
-            return self._file(AVATAR_DIR, path[len("/avatars/"):])  # can be swapped any time
+            return self._file(AVATAR_DIR, path[len("/avatars/"):])
+        if path.startswith("/pack/sfx/"):  # optional local sound pack (see README)
+            return self._file(PACK_SFX_DIR, path[len("/pack/sfx/"):])
+        if path.startswith("/pack/music/"):
+            return self._file(PACK_MUSIC_DIR, path[len("/pack/music/"):])  # can be swapped any time
         if path == "/api/config":
-            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES, "player_bonus": PLAYER_BONUS,
+            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES, "player_bonus": PLAYER_BONUS, "sound_pack": sound_pack(),
                                "hand_ranks": poker.HAND_RANKS,
                                "bot_levels": [{"key": k, "name": d["name"], "desc": d["desc"]}
                                               for k, d in bots.DIFFICULTIES.items()],

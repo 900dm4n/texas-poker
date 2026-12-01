@@ -53,6 +53,7 @@ function toast(msg, good = false) {
   const el = $('toast');
   el.textContent = msg;
   el.className = 'toast' + (good ? ' good' : '');
+  if (!good) sound('error');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
@@ -146,6 +147,7 @@ function applyLanguage(lang) {
   if (lang) setLang(lang);
   document.documentElement.lang = LANG; // also on first load (CSS uses it, e.g. upright Chinese labels)
   applyStaticI18n();
+  renderSoundButtons();
   if (!$('howto-modal').classList.contains('hidden')) renderHowto();
   document.querySelectorAll('.lang-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === LANG));
   if (CONFIG) buildRanksPanel();
@@ -164,6 +166,7 @@ async function init() {
     document.body.innerHTML = `<p style="padding:2em">${esc(t('conn.none'))}</p>`;
     return;
   }
+  renderSoundButtons(); // now we know whether the sound pack (and its lobby theme) is there
   const lastAvatar = store.get('poker_avatar');
   joinAvatar = CONFIG.avatars.includes(lastAvatar) ? lastAvatar : CONFIG.avatars[Math.floor(Math.random() * CONFIG.avatars.length)];
   $('join-name').value = store.get('poker_name') || '';
@@ -279,6 +282,10 @@ async function poll() {
     ageState(STATE);
     stateVersion = STATE.version || '';
     if (STATE.log) {
+      // moves without an animation (bet, call, fold, check ...): sounds from the new log entries
+      if (STATE.log_mode === 'append' && STATE.log_epoch === logEpoch && STATE.phase === 'game') {
+        logSounds(STATE.log);
+      }
       LOG = STATE.log_mode === 'append' && STATE.log_epoch === logEpoch ? LOG.concat(STATE.log).slice(-300) : STATE.log;
       logEpoch = STATE.log_epoch || '';
     }
@@ -296,7 +303,7 @@ async function poll() {
 }
 
 function render() {
-  if (STATE.kicked) $('kicked-modal').classList.remove('hidden');
+  if (STATE.kicked && $('kicked-modal').classList.contains('hidden')) { $('kicked-modal').classList.remove('hidden'); sound('negative'); }
   if (!STATE.you) {
     if (TOKEN) { TOKEN = null; store.set('poker_token', null); }
     $('setpin-modal').classList.add('hidden');
@@ -311,6 +318,7 @@ function render() {
     showScreen('lobby');
     renderLobby();
   }
+  updateMusic(); // the lobby theme plays only in the lobby
 }
 
 // ------------------------------------------------------------------ lobby PIN / Master Code
@@ -332,27 +340,30 @@ function bindEvents() {
 
   const savePin = async () => {
     const pin = $('setpin-input').value;
-    if (pin.length !== 4) { $('setpin-error').textContent = t('err.pin_format'); return; }
+    if (pin.length !== 4) { showErr('setpin-error', t('err.pin_format')); return; }
     try {
       await api('/api/set_pin', { token: TOKEN, pin });
       $('setpin-modal').classList.add('hidden');
       toast(t('setpin.done', { pin }), true);
-    } catch (e) { $('setpin-error').textContent = errText(e); }
+    } catch (e) { showErr('setpin-error', errText(e)); }
   };
   $('setpin-save').addEventListener('click', savePin);
   $('setpin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') savePin(); });
   $('setpin-cancel').addEventListener('click', () => $('setpin-modal').classList.add('hidden'));
   $('change-pin-btn').addEventListener('click', () => openCodeModal('setpin'));
+  document.querySelectorAll('.sound-btn').forEach((b) => b.addEventListener('click', () => setSound(!SFX.on)));
+  document.querySelectorAll('.music-btn').forEach((b) => b.addEventListener('click', () => setMusic(!SFX.music)));
 
   digitsOnly($('master-input'));
   const sendMaster = async () => {
     const code = $('master-input').value;
-    if (code.length !== 6) { $('master-error').textContent = t('err.master_format'); return; }
+    if (code.length !== 6) { showErr('master-error', t('err.master_format')); return; }
     try {
       await api('/api/master', { token: TOKEN, code });
       $('master-modal').classList.add('hidden');
       toast(t('master.done'), true);
-    } catch (e) { $('master-error').textContent = errText(e); $('master-input').value = ''; }
+      sound('reward');
+    } catch (e) { showErr('master-error', errText(e)); $('master-input').value = ''; }
   };
   $('master-ok').addEventListener('click', sendMaster);
   $('master-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMaster(); });
@@ -361,7 +372,7 @@ function bindEvents() {
 
   const doJoin = async () => {
     const name = $('join-name').value.trim();
-    if (!name) { $('join-error').textContent = t('join.need_name'); return; }
+    if (!name) { showErr('join-error', t('join.need_name')); return; }
     try {
       const r = await api('/api/join', { name, avatar: joinAvatar });
       TOKEN = r.token;
@@ -370,7 +381,7 @@ function bindEvents() {
       store.set('poker_avatar', joinAvatar);
       $('join-error').textContent = '';
     } catch (e) {
-      $('join-error').textContent = errText(e);
+      showErr('join-error', errText(e));
       if (e.code === 'pin_required') location.replace('/'); // access ended: back to the PIN box
     }
   };
@@ -523,6 +534,380 @@ function placeDeck() {
   deck.className = 'deck pos-right no-room';
 }
 
+// ---- Sound effects ---------------------------------------------------------------------
+// The game plays sounds for events (deal, check, win ...). Each event maps to sound files:
+//  - built in: Kenney's "Casino Audio" (CC0) card / chip sounds, qubodup's "Well Done" (CC0)
+//    applause, and a few sounds made for this game (static/sounds/*.wav);
+//  - an optional local sound pack: if the server PC has sfx_mp3/ and music_midi/ folders (see
+//    README), those files are used instead. They are git-ignored and never published.
+// Sounds are scheduled for the moment their animation happens (deal, card landing, chips
+// reaching the pot), so every screen hears them together. Browsers only allow audio after the
+// player has tapped / clicked once, so the files load on the first tap.
+const SOUNDS_BUILTIN = {
+  deal: { f: ['w/deal1', 'w/deal2', 'w/deal3', 'w/deal4'], v: 0.5 },
+  throw: { f: ['w/deal1', 'w/deal2', 'w/deal3', 'w/deal4'], v: 0.35 },
+  place: { f: ['w/place1', 'w/place2', 'w/place3'], v: 0.85 },
+  shuffle: { f: ['w/shuffle'], v: 0.55 },
+  flip: { f: ['w/flip'], v: 0.75 },
+  pot1: { f: ['w/chip1', 'w/chip2', 'w/chip3'], v: 0.8 },
+  pot2: { f: ['w/chips1', 'w/chips2', 'w/chips3'], v: 0.8 },
+  pot3: { f: ['w/stack1', 'w/stack2', 'w/stack3'], v: 0.8 },
+  fold: { f: ['w/fold1', 'w/fold2'], v: 0.6 },
+  check: { f: ['w/knock'], v: 0.7 },
+  turn: { f: ['w/turn'], v: 0.6 },
+  tick: { f: ['w/tick'], v: 0.45 },
+  win: [{ f: ['w/collect'], v: 0.7 }, { f: ['w/applause'], v: 0.6, d: 120, max: 2.6 }],
+  winfold: [{ f: ['w/collect'], v: 0.7 }, { f: ['w/applause'], v: 0.4, d: 120, max: 2.6 }],
+  lose: { f: ['w/ohh'], v: 0.75 },
+  champion: [{ f: ['w/applause'], v: 1 }, { f: ['w/collect'], v: 0.7, d: 150 }],
+};
+const SOUNDS_PACK = {
+  deal: { f: ['s/sfx_17', 's/sfx_18', 's/sfx_19'], v: 0.8 },
+  throw: { f: ['s/sfx_17', 's/sfx_18', 's/sfx_19'], v: 0.8 },
+  flip: { f: ['s/sfx_17', 's/sfx_18', 's/sfx_19'], v: 0.8 },
+  shuffle: { f: ['s/sfx_10'], v: 0.8 },
+  pot1: { f: ['s/sfx_02'], v: 0.8 }, pot2: { f: ['s/sfx_02'], v: 0.8 }, pot3: { f: ['s/sfx_02'], v: 0.8 },
+  bet: { f: ['s/sfx_07'], v: 0.8 }, raise: { f: ['s/sfx_07'], v: 0.8 },
+  call: { f: ['s/sfx_08'], v: 0.8 }, allin: { f: ['s/sfx_11'], v: 0.85 },
+  fold: { f: ['s/sfx_12'], v: 0.8 },
+  check: { f: ['s/sfx_21', 's/sfx_22', 's/sfx_23'], v: 0.8 },
+  win: [{ f: ['s/sfx_14'], v: 0.85 }, { f: ['s/sfx_02'], v: 0.7, d: 150 }],
+  winfold: [{ f: ['s/sfx_14'], v: 0.7 }, { f: ['s/sfx_02'], v: 0.7, d: 150 }],
+  lose: { f: ['s/sfx_13'], v: 0.85 },
+  turn: { f: ['s/sfx_24'], v: 0.75 },
+  tick: { f: ['s/sfx_09'], v: 0.6 },
+  slider: { f: ['s/sfx_06'], v: 0.5 },
+  key: { f: ['s/sfx_20'], v: 0.5 },
+  negative: { f: ['s/sfx_26'], v: 0.75 },
+  confirm: { f: ['m/music_01'], v: 0.6 },
+  cancel: { f: ['m/music_00'], v: 0.6 },
+  error: { f: ['m/music_25'], v: 0.6 },
+  reward: { f: ['m/music_05'], v: 0.65 },
+  start: { f: ['m/music_03'], v: 0.55 },
+  bust: { f: ['m/music_04'], v: 0.6 },
+  champion: { f: ['m/music_30'], v: 0.7 },
+  place2: { f: ['m/music_29'], v: 0.65 },
+  place3: { f: ['m/music_31'], v: 0.65 },
+  theme: { f: ['m/music_16'], v: 0.3 },
+};
+const SFX = {
+  ctx: null, out: null, buf: {}, midi: {}, loading: false, set: SOUNDS_BUILTIN,
+  on: store.get('poker_sound') !== 'off', music: store.get('poker_music') !== 'off', theme: null,
+};
+
+// which files exist: the pack is used when the server has its folders (CONFIG.sound_pack)
+function soundSet() {
+  const pack = CONFIG && CONFIG.sound_pack;
+  return pack && (pack.sfx.length || pack.music.length) ? SOUNDS_PACK : SOUNDS_BUILTIN;
+}
+function soundUrl(key) {
+  const [kind, name] = key.split('/');
+  return kind === 'w' ? `/static/sounds/${name}.wav` : kind === 's' ? `/pack/sfx/${name}.mp3` : `/pack/music/${name}.mid`;
+}
+
+function sfxUnlock() {
+  try {
+    if (!SFX.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      SFX.ctx = new AC();
+      SFX.out = SFX.ctx.createGain();
+      SFX.out.gain.value = 0.8;
+      SFX.out.connect(SFX.ctx.destination);
+    }
+    if (SFX.ctx.state !== 'running') SFX.ctx.resume().then(updateMusic, () => {});
+    if (!SFX.loading && CONFIG) {
+      SFX.loading = true;
+      SFX.set = soundSet();
+      const pack = CONFIG.sound_pack || { sfx: [], music: [] };
+      const keys = new Set();
+      Object.values(SFX.set).forEach((d) => (Array.isArray(d) ? d : [d]).forEach((l) => l.f.forEach((k) => keys.add(k))));
+      keys.forEach((k) => {
+        const [kind, name] = k.split('/');
+        if (kind === 's' && !pack.sfx.includes(name)) return;   // that file isn't in the pack
+        if (kind === 'm' && !pack.music.includes(name)) return;
+        fetch(soundUrl(k)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then((a) => {
+          if (kind === 'm') { SFX.midi[k] = parseMidi(a); if (k === 'm/music_16') updateMusic(); return null; }
+          return new Promise((ok, bad) => SFX.ctx.decodeAudioData(a, ok, bad)).then((b) => { SFX.buf[k] = b; });
+        }).catch(() => {});
+      });
+    }
+  } catch (e) { /* no sound on this device */ }
+}
+['pointerdown', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, sfxUnlock, true));
+
+// Play the sound(s) for `event`, `delay` ms from now. A sound that is more than a moment late
+// (the page was busy or just woke up) is skipped instead of playing out of time.
+function sound(event, delay = 0) {
+  if (!SFX.on || !SFX.ctx || SFX.ctx.state !== 'running') return;
+  const def = SFX.set[event];
+  if (!def) return;
+  for (const l of Array.isArray(def) ? def : [def]) {
+    const key = l.f[Math.floor(Math.random() * l.f.length)];
+    const d = delay + (l.d || 0);
+    if (d < -120) continue;
+    if (SFX.midi[key]) playMidi(SFX.midi[key], d, l.v, SFX.out);
+    else if (SFX.buf[key]) playBuf(SFX.buf[key], d, l.v, l.max || 0);
+    if (window.__sfxLog) window.__sfxLog.push([event, key, Math.round(d), Date.now() + Math.max(0, d)]); // tests only
+  }
+}
+
+function playBuf(buf, delay, vol, maxSec) {
+  const ctx = SFX.ctx, at = ctx.currentTime + Math.max(0, delay) / 1000;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf;
+  g.gain.value = vol;
+  src.connect(g);
+  g.connect(SFX.out);
+  src.start(at, delay < 0 ? -delay / 1000 : 0);
+  if (maxSec && buf.duration > maxSec) { // shortened version with a fade-out
+    g.gain.setValueAtTime(vol, at + maxSec - 0.4);
+    g.gain.linearRampToValueAtTime(0, at + maxSec);
+    src.stop(at + maxSec + 0.05);
+  }
+}
+
+// ---- A small MIDI player: browsers can't play .mid files, so the notes are read from the
+// file and played with simple synthesized instruments (like the old phone games did).
+function parseMidi(ab) {
+  const b = new Uint8Array(ab), dv = new DataView(ab);
+  const tracks = dv.getUint16(10), div = dv.getUint16(12);
+  const notes = [];
+  let i = 14, length = 0;
+  for (let tr = 0; tr < tracks && i + 8 <= b.length; tr++) {
+    const end = i + 8 + dv.getUint32(i + 4);
+    let j = i + 8, sec = 0, tempo = 500000, run = 0;
+    const on = {}, prog = new Array(16).fill(0), vol = new Array(16).fill(100 / 127), expr = new Array(16).fill(1);
+    const vlq = () => { let v = 0, c; do { c = b[j++]; v = (v << 7) | (c & 0x7f); } while (c & 0x80); return v; };
+    while (j < end) {
+      sec += (vlq() / div) * (tempo / 1e6);
+      const st = b[j];
+      if (st === 0xff) { const ty = b[j + 1]; j += 2; const l = vlq(); if (ty === 0x51) tempo = (b[j] << 16) | (b[j + 1] << 8) | b[j + 2]; j += l; continue; }
+      if (st === 0xf0 || st === 0xf7) { j++; j += vlq(); continue; }
+      if (st & 0x80) { run = st; j++; }
+      const ch = run & 15, kind = run >> 4, d1 = b[j], d2 = b[j + 1];
+      j += kind === 0xc || kind === 0xd ? 1 : 2;
+      const id = ch * 128 + d1;
+      if (kind === 0x9 && d2 > 0) {
+        if (on[id]) { on[id].dur = Math.max(0.02, sec - on[id].t); notes.push(on[id]); }
+        on[id] = { t: sec, ch, key: d1, vel: (d2 / 127) * vol[ch] * expr[ch], prog: prog[ch] };
+      } else if (kind === 0x8 || kind === 0x9) {
+        const n = on[id];
+        if (n) { n.dur = Math.max(0.02, sec - n.t); notes.push(n); length = Math.max(length, sec); delete on[id]; }
+      } else if (kind === 0xc) prog[ch] = d1;
+      else if (kind === 0xb) { if (d1 === 7) vol[ch] = d2 / 127; else if (d1 === 11) expr[ch] = d2 / 127; }
+    }
+    Object.values(on).forEach((n) => { n.dur = 0.3; notes.push(n); length = Math.max(length, n.t + 0.3); });
+    i = end;
+  }
+  notes.sort((a, z) => a.t - z.t);
+  return { notes, length: notes.reduce((m, n) => Math.max(m, n.t + n.dur), length) };
+}
+
+// General-MIDI program -> a simple instrument (wave, envelope, filter)
+function midiPatch(p) {
+  if (p <= 7) return { w: 'triangle', a: 0.004, d: 0.7, s: 0, r: 0.15, g: 0.8 };            // pianos
+  if (p <= 15) return { w: 'sine', a: 0.002, d: 0.5, s: 0, r: 0.2, g: 0.8 };                // bells
+  if (p <= 23) return { w: 'square', a: 0.01, d: 0.1, s: 0.7, r: 0.1, g: 0.3 };             // organs
+  if (p <= 31) return { w: 'square', a: 0.003, d: 0.25, s: 0.25, r: 0.08, g: 0.3 };         // guitars
+  if (p <= 39) return { w: 'triangle', a: 0.005, d: 0.3, s: 0.5, r: 0.08, g: 0.9 };         // basses
+  if (p <= 55) return { w: 'sawtooth', a: 0.05, d: 0.2, s: 0.8, r: 0.25, g: 0.22, lp: 2500 }; // strings
+  if (p <= 63) return { w: 'sawtooth', a: 0.02, d: 0.15, s: 0.7, r: 0.12, g: 0.26, lp: 3000 }; // brass
+  if (p <= 79) return { w: 'triangle', a: 0.02, d: 0.1, s: 0.8, r: 0.12, g: 0.6 };          // reeds, pipes
+  if (p <= 87) return { w: p === 80 ? 'square' : 'sawtooth', a: 0.005, d: 0.1, s: 0.7, r: 0.08, g: 0.24, lp: 4000 }; // leads
+  if (p <= 95) return { w: 'triangle', a: 0.12, d: 0.3, s: 0.7, r: 0.35, g: 0.5 };          // pads
+  if (p <= 103) return { w: 'sine', a: 0.01, d: 0.4, s: 0.3, r: 0.3, g: 0.6 };              // effects
+  if (p <= 119) return { w: 'square', a: 0.001, d: 0.06, s: 0, r: 0.03, g: 0.35 };          // percussive
+  return { w: 'triangle', a: 0.01, d: 0.2, s: 0.4, r: 0.1, g: 0.4 };
+}
+
+let noiseBuffer = null;
+function noise() {
+  if (!noiseBuffer) {
+    noiseBuffer = SFX.ctx.createBuffer(1, SFX.ctx.sampleRate, SFX.ctx.sampleRate);
+    const d = noiseBuffer.getChannelData(0);
+    for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+  }
+  return noiseBuffer;
+}
+
+function midiNote(n, at, dest) {
+  const ctx = SFX.ctx;
+  if (n.ch === 9) return midiDrum(n.key, at, n.vel, dest);
+  const P = midiPatch(n.prog);
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = P.w;
+  o.frequency.value = 440 * Math.pow(2, (n.key - 69) / 12);
+  const peak = P.g * n.vel * 0.5, end = at + n.dur;
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(peak, at + P.a);
+  g.gain.linearRampToValueAtTime(Math.max(peak * P.s, 0.0001), at + P.a + P.d);
+  g.gain.setValueAtTime(Math.max(peak * P.s, 0.0001), Math.max(end, at + P.a + P.d));
+  g.gain.linearRampToValueAtTime(0, Math.max(end, at + P.a + P.d) + P.r);
+  let node = o;
+  if (P.lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = P.lp; o.connect(f); node = f; }
+  node.connect(g);
+  g.connect(dest);
+  o.start(at);
+  o.stop(Math.max(end, at + P.a + P.d) + P.r + 0.05);
+}
+
+function midiDrum(key, at, vel, dest) {
+  const ctx = SFX.ctx, g = ctx.createGain();
+  g.connect(dest);
+  const tone = (f0, f1, len, amp) => {
+    const o = ctx.createOscillator(), e = ctx.createGain();
+    o.frequency.setValueAtTime(f0, at);
+    o.frequency.exponentialRampToValueAtTime(f1, at + len);
+    e.gain.setValueAtTime(amp * vel, at);
+    e.gain.exponentialRampToValueAtTime(0.001, at + len);
+    o.connect(e); e.connect(g); o.start(at); o.stop(at + len + 0.02);
+  };
+  const hiss = (type, freq, len, amp) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), e = ctx.createGain();
+    s.buffer = noise(); f.type = type; f.frequency.value = freq;
+    e.gain.setValueAtTime(amp * vel, at);
+    e.gain.exponentialRampToValueAtTime(0.001, at + len);
+    s.connect(f); f.connect(e); e.connect(g); s.start(at); s.stop(at + len + 0.02);
+  };
+  if (key === 35 || key === 36) tone(150, 45, 0.18, 0.9);                       // bass drum
+  else if (key === 38 || key === 40) { hiss('bandpass', 1800, 0.15, 0.5); tone(200, 120, 0.08, 0.4); } // snare
+  else if (key === 42 || key === 44) hiss('highpass', 7000, 0.04, 0.3);        // closed hi-hat
+  else if (key === 46) hiss('highpass', 7000, 0.25, 0.25);                      // open hi-hat
+  else if (key === 49 || key === 57 || key === 52 || key === 55) hiss('highpass', 5000, 0.8, 0.25); // crash
+  else if (key === 51 || key === 59 || key === 53) hiss('highpass', 6000, 0.35, 0.15); // ride
+  else if (key >= 41 && key <= 50) tone(70 + (key - 41) * 14, 50 + (key - 41) * 8, 0.22, 0.6); // toms
+  else hiss('bandpass', 2500, 0.06, 0.35);                                     // claps, sticks, others
+}
+
+// Plays a parsed MIDI song: short jingles are scheduled at once; a looping song (the lobby
+// theme) is scheduled a little ahead at a time so it can be stopped any moment.
+function playMidi(song, delay, vol, dest, loop = false) {
+  const ctx = SFX.ctx, g = ctx.createGain();
+  g.gain.value = vol;
+  g.connect(dest);
+  const t0 = ctx.currentTime + Math.max(0, delay) / 1000;
+  const skip = delay < 0 ? -delay / 1000 : 0;
+  if (!loop) {
+    song.notes.forEach((n) => { if (n.t >= skip) midiNote(n, t0 + n.t - skip, g); });
+    return null;
+  }
+  const player = { start: t0, next: 0, timer: null };
+  const pump = () => {
+    const ahead = ctx.currentTime + 1.2;
+    while (true) {
+      if (player.next >= song.notes.length) { player.start += song.length + 0.6; player.next = 0; }
+      const n = song.notes[player.next];
+      const at = player.start + n.t;
+      if (at > ahead) break;
+      if (at >= ctx.currentTime - 0.05) midiNote(n, Math.max(at, ctx.currentTime), g);
+      player.next++;
+    }
+  };
+  pump();
+  player.timer = setInterval(pump, 300);
+  player.stop = () => {
+    clearInterval(player.timer);
+    g.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+    setTimeout(() => g.disconnect(), 600);
+  };
+  return player;
+}
+
+// Lobby theme: plays while the lobby is open (if the pack has it and music is on)
+function updateMusic() {
+  const want = SFX.on && SFX.music && SFX.ctx && SFX.ctx.state === 'running' &&
+    document.body.dataset.screen === 'lobby' && SFX.set.theme && SFX.midi[SFX.set.theme.f[0]];
+  if (want && !SFX.theme) SFX.theme = playMidi(SFX.midi[SFX.set.theme.f[0]], 0, SFX.set.theme.v, SFX.out, true);
+  else if (!want && SFX.theme) { SFX.theme.stop(); SFX.theme = null; }
+}
+
+function setSound(on) {
+  SFX.on = on;
+  store.set('poker_sound', on ? 'on' : 'off');
+  renderSoundButtons();
+  updateMusic();
+  if (on) { sfxUnlock(); setTimeout(() => sound('pot1'), 60); }
+}
+function setMusic(on) {
+  SFX.music = on;
+  store.set('poker_music', on ? 'on' : 'off');
+  renderSoundButtons();
+  updateMusic();
+}
+function renderSoundButtons() {
+  document.querySelectorAll('.sound-btn').forEach((b) => {
+    b.textContent = SFX.on ? '🔊' : '🔇';
+    b.title = t(SFX.on ? 'sound.on' : 'sound.off');
+    b.classList.toggle('muted', !SFX.on);
+  });
+  const hasTheme = !!(CONFIG && CONFIG.sound_pack && CONFIG.sound_pack.music.includes('music_16'));
+  document.querySelectorAll('.music-btn').forEach((b) => {
+    b.classList.toggle('hidden', !hasTheme);
+    b.textContent = '🎵';
+    b.title = t(SFX.music ? 'music.on' : 'music.off');
+    b.classList.toggle('muted', !SFX.music || !SFX.on);
+  });
+}
+
+// UI sounds (only the sound pack has them): confirm / cancel buttons, typing, the bet slider
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (!b || b.closest('#action-bar') || b.matches('.sound-btn, .music-btn')) return;
+  if (b.dataset.i18n === 'lobby.cancel' || /cancel|close|-x$/.test(b.id)) sound('cancel');
+  else if (b.classList.contains('primary')) sound('confirm');
+}, true);
+document.addEventListener('keydown', (e) => {
+  const el = e.target;
+  if (el && el.tagName === 'INPUT' && el.type !== 'range' && (e.key.length === 1 || e.key === 'Backspace')) sound('key');
+}, true);
+let sliderSoundAt = 0;
+function sliderSound() {
+  const now = performance.now();
+  if (now - sliderSoundAt > 70) { sliderSoundAt = now; sound('slider'); }
+}
+// an error message appears: the error sound
+function showErr(id, text) {
+  $(id).textContent = text;
+  if (text) sound('error');
+}
+
+// Crowd / jingle when a hand ends: win (applause / jingle + chips to you) or lose at the
+// showdown; when the game ends: champion, or where you placed.
+let soundedResult; // the result already reacted to (undefined until the first game screen)
+function resultSounds(g, you) {
+  const res = g.result;
+  const key = res && !g.phase && (g.stage === 'hand_over' || g.stage === 'game_over') ? res.hand_no + '|' + g.stage : null;
+  if (soundedResult === undefined) { soundedResult = key; return; } // already on screen when the page opened
+  if (!key || key === soundedResult) return;
+  soundedResult = key;
+  const inHand = (res.hands || []).some((h) => h.id === you.id);
+  if (g.stage === 'game_over') {
+    if (g.champion === you.id) sound('champion');
+    else if (g.seats.some((s) => s.id === you.id)) sound(inHand ? 'place2' : 'place3'); // played the final hand: 2nd
+    return;
+  }
+  if ((res.winners || []).includes(you.id)) sound(res.type === 'fold' ? 'winfold' : 'win');
+  else if (res.type === 'showdown' && inHand) sound('lose');
+}
+
+// Sounds for moves that have no animation, from the newest log entries. Each entry says when
+// the move happened on the server's clock (ms), so - like the chips - every screen plays the
+// sound at that moment + ACTION_DELAY, corrected for its own network delay.
+const ACTION_DELAY = 80;
+function logSounds(entries) {
+  const me = STATE.you && STATE.you.name;
+  entries.slice(-3).forEach((e) => {
+    const a = e.a || {};
+    const delay = serverOffset != null && e.ms ? e.ms + ACTION_DELAY - (clockNow() + serverOffset) : 0;
+    if (['bet', 'raise', 'call'].includes(e.k)) sound(a.allin ? 'allin' : e.k, delay);
+    else if (e.k === 'fold') sound('fold', delay);
+    else if (e.k === 'check') sound('check', delay);
+    else if (e.k === 'busted') sound('bust', delay);
+    else if (e.k === 'timeout' && a.name === me) sound('negative', delay);
+  });
+}
+
 // ---- Chips flying to the pot ----------------------------------------------------------
 // Whenever a player pays into the pot (blinds, call, bet, raise, all-in) a few chips jump from
 // that player to the pot in a handful of steps (not a smooth slide). The server says how long
@@ -573,6 +958,7 @@ function flyChips(m, delay, bb) {
     ], { duration: CHIP_DUR, delay: delay + i * 60, easing: `steps(${CHIP_STEPS}, jump-none)`, fill: 'both' });
     anim.onfinish = anim.oncancel = () => chip.remove();
   }
+  sound('pot' + count, delay + CHIP_DUR * 0.8); // the chips land in the pot
 }
 
 function placePot() {
@@ -1041,7 +1427,7 @@ function renderGame() {
   const showdown = res && res.type === 'showdown' && (g.stage === 'hand_over' || g.stage === 'game_over');
   const tableBest = showdown ? res.hands[0] : g.my_best;
 
-  syncTurnClock(g.turn);
+  syncTurnClock(g.turn, g.current_id === you.id);
   const seatsRedrawn = renderSeats(g, you, mySeat, tableBest, showdown);
   fitTable();
   if (seatsRedrawn) fitSeats();
@@ -1101,6 +1487,7 @@ function renderGame() {
   if (seatFit.key && $('table-area').offsetParent && obstacleSig() !== seatFit.obst) fitSeats();
   renderResult(g, showdown);
   renderGameOver(g, you);
+  resultSounds(g, you);
 }
 
 // ---- Hand timeline (driven by the server, identical on every screen) ----------------
@@ -1141,6 +1528,10 @@ function stageBanner(g) {
   if (!p || p.name !== 'banner' || p.id === bannerPhaseId) return;
   bannerPhaseId = p.id;
   if (p.ms_left < 250) return;
+  if (p.stage === 'preflop') { // a new hand: the dealer shuffles (and the first one starts the game)
+    if (g.hand_no === 1) sound('start');
+    sound('shuffle');
+  }
   const el = $('stage-banner');
   el.innerHTML = `<div class="sb-title"><span class="sb-suit">♠</span>${esc(t('banner.' + p.stage))}<span class="sb-suit red">♥</span></div>` +
     `<div class="sb-sub">${esc(t('banner.' + p.stage + '_sub', { n: g.hand_no }))}</div>`;
@@ -1166,6 +1557,7 @@ function planHoleDeal(g) {
   const list = [];
   for (const r of [0, 1]) order.forEach((id) => list.push({ id, r, k: list.length }));
   holeDeal = { start: performance.now() - p.ms_elapsed, list };
+  list.forEach(({ k }) => sound('deal', holeDeal.start + k * HOLE_GAP - performance.now()));
   return true;
 }
 
@@ -1198,6 +1590,8 @@ function dealBoard(g) {
     const delay = j * BOARD_GAP - p.ms_elapsed;
     if (delay + BOARD_FLIGHT <= 0) continue;
     flyFromDeck(cards[len - count + j], dr, { delay, duration: BOARD_FLIGHT, steps: BOARD_STEPS, tilt: -12, scale: 1 });
+    sound('throw', delay);
+    sound('place', delay + BOARD_FLIGHT);
   }
 }
 
@@ -1207,6 +1601,7 @@ function revealFlip(g, you) {
   if (!p || p.name !== 'reveal' || p.id === revealPhaseId) return;
   revealPhaseId = p.id;
   if (p.ms_elapsed > 600) return; // joined late: cards are already face up
+  sound('flip');
   document.querySelectorAll(`#seats .seat:not(.me) .seat-cards .card:not(.back)`).forEach((c, i) => {
     if (!c.animate) return;
     // One animation: squeeze to nothing (showing the back), then open up showing the face.
@@ -1286,18 +1681,24 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
 const TURN_STEPS = 12;
 let turnClock = null; // {seq, end (performance.now ms), total}
 
-function syncTurnClock(turn) {
+function syncTurnClock(turn, mine) {
   if (!turn) { turnClock = null; return; }
   const end = performance.now() + turn.ms_left;
   // same turn: keep the old end time unless it drifted (stops the circle jumping on every poll)
   if (turnClock && turnClock.seq === turn.seq && Math.abs(turnClock.end - end) < 600) return;
-  turnClock = { seq: turn.seq, end, total: turn.ms_total };
+  if (mine && (!turnClock || turnClock.seq !== turn.seq)) sound('turn'); // it's your turn
+  turnClock = { seq: turn.seq, end, total: turn.ms_total, mine, ticked: null };
 }
 
 function drawTurnTimer() {
   const el = document.querySelector('#seats .turn-timer');
   if (!el || !turnClock) return;
-  const frac = Math.min(1, Math.max(0, (turnClock.end - performance.now()) / turnClock.total));
+  const left = turnClock.end - performance.now();
+  const frac = Math.min(1, Math.max(0, left / turnClock.total));
+  if (turnClock.mine && left > 0 && left <= 5000) { // last 5 seconds of your turn: tick
+    const sec = Math.ceil(left / 1000);
+    if (turnClock.ticked !== sec) { turnClock.ticked = sec; sound('tick'); }
+  }
   const p = (Math.ceil(frac * TURN_STEPS) / TURN_STEPS).toFixed(3);
   if (el.dataset.p !== p) { el.dataset.p = p; el.style.setProperty('--p', p); }
 }
@@ -1365,7 +1766,7 @@ function renderActionBar(g, mySeat) {
   };
   setRaise(a.min_to);
   if ($('raise-range')) {
-    $('raise-range').addEventListener('input', (e) => setRaise(+e.target.value));
+    $('raise-range').addEventListener('input', (e) => { setRaise(+e.target.value); sliderSound(); });
     $('raise-num').addEventListener('input', (e) => setRaise(+e.target.value || a.min_to));
     $('raise-num').addEventListener('blur', () => { $('raise-num').value = raiseTo; });
     bar.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => {

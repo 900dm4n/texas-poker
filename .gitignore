@@ -1,3 +1,7 @@
+# Optional local sound pack (personal use only - never published)
+sfx_mp3/
+music_midi/
+
 # Python bytecode
 __pycache__/
 *.pyc
