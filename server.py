@@ -34,6 +34,8 @@ MIN_PLAYERS = 2    # Texas Hold'em needs at least 2 players...
 MAX_PLAYERS = 10   # ...and a standard full-ring table seats at most 10
 OFFLINE_AFTER = 15  # seconds without polling -> considered disconnected
 AUTO_ACT_AFTER = 20  # disconnected player's turn is auto checked/folded after this
+LONG_POLL = 15      # a browser's state request waits up to this long for something to change
+TICK = 0.1          # housekeeping interval (timers, bots, deal phases) in seconds
 PASS_COOKIE = "lp"       # cookie holding a device's access pass (neutral name on purpose)
 PASS_MAX_AGE = 12 * 3600  # seconds a browser keeps it (passes also end when the server stops)
 PIN_TRIES = 5            # wrong lobby PINs allowed from one device before it must wait
@@ -152,6 +154,10 @@ class ApiError(Exception):
 class App:
     def __init__(self):
         self.lock = threading.RLock()
+        # Long polling: a browser asking for news waits on this until something changes,
+        # so every screen gets each action at once instead of on its next poll.
+        self.changed = threading.Condition(self.lock)
+        self._sig = None
         self.players = {}   # id -> player dict
         self.tokens = {}    # secret token -> id
         self.order = []     # join order
@@ -579,6 +585,27 @@ class App:
         return key, s.id, view
 
     # ---- state for one viewer
+    def _public_sig(self):
+        """A fingerprint of everything any browser can see (timers left out). It changes
+        when a seat, the lobby, the log, a countdown second or the game view changes."""
+        players = [(q["id"], q["name"], q["avatar"], q.get("ip"), self._online(q)) for q in
+                   (self.players[i] for i in self.order)]
+        data = [players, self.host_id, self.settings, self.pin, sorted(self.quit_ids), self.game_ids,
+                len(self.kicked), self.log_seq, self.log_epoch,
+                _without_times(self._game_view(None)) if self.game else None]
+        return hashlib.blake2b(json.dumps(data, default=str, separators=(",", ":")).encode(), digest_size=8).digest()
+
+    def wake(self, check=False):
+        """Wake the waiting state requests. check=True (housekeeping): only when something
+        visible changed; after a player's request it always wakes them."""
+        with self.lock:
+            if check:
+                sig = self._public_sig()
+                if sig == self._sig:
+                    return
+                self._sig = sig
+            self.changed.notify_all()
+
     def state(self, token, ip, pass_="", log_after=None, log_epoch=None, seen=None):
         """One browser's view. To keep each poll small:
         - only log entries newer than log_after are sent (all of them when log_epoch is stale);
@@ -847,9 +874,18 @@ class Handler(BaseHTTPRequestHandler):
                 after = int(arg("la")) if arg("la") is not None else None
             except ValueError:
                 after = None
+            # wait=1: long poll - when nothing changed since the browser's version, hold the
+            # request until something does (or LONG_POLL seconds pass), then answer at once
+            deadline = time.time() + (LONG_POLL if arg("wait") == "1" else 0)
             with APP.lock:
-                return self._json(APP.state(arg("token") or "", self._ip(), self._pass(),
-                                            log_after=after, log_epoch=arg("le"), seen=arg("v")))
+                while True:
+                    out = APP.state(arg("token") or "", self._ip(), self._pass(),
+                                    log_after=after, log_epoch=arg("le"), seen=arg("v"))
+                    left = deadline - time.time()
+                    if not out.get("same") or left <= 0:
+                        break
+                    APP.changed.wait(min(1.0, left))  # also re-checks every second
+            return self._json(out)
         self._send(404, b"Not found", "text/plain")
 
     def _ip(self):
@@ -890,7 +926,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
             data = json.loads(self.rfile.read(length) or b"{}") if length else {}
-            self._json(fn(data))
+            result = fn(data)
+            APP.wake()  # every waiting browser hears about it right away
+            self._json(result)
         except ApiError as e:
             self._json({"error": str(e), "code": e.code, "args": e.args_}, 400)
         except json.JSONDecodeError:
@@ -901,9 +939,10 @@ def ticker():
     while True:
         try:
             APP.tick()
+            APP.wake(check=True)
         except Exception as e:  # never let the housekeeping thread die
             print("tick error:", e)
-        time.sleep(0.5)
+        time.sleep(TICK)
 
 
 def enable_colors():

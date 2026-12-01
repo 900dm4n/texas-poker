@@ -176,13 +176,22 @@ let failures = 0;
 let locked = false; // set when this device lost access: stop polling
 // To keep polls small the server only sends what's new: log entries after the last one we
 // have, and {"same": true} when nothing visible changed since our version.
+// Long polling: once we are in the lobby we ask with wait=1 - the server holds the request
+// until something changes and answers at once, then we ask again straight away. So every
+// screen sees each action within a few ms instead of on its next 350 ms poll.
 let LOG = [], logEpoch = '', stateVersion = '';
 async function poll() {
   if (locked) return;
+  const waiting = !!(STATE && STATE.you && stateVersion);
+  const asked = performance.now();
+  let next = 350;
   try {
     const last = LOG.length ? LOG[LOG.length - 1].n : 0;
-    const q = `token=${encodeURIComponent(TOKEN || '')}&la=${last}&le=${encodeURIComponent(logEpoch)}&v=${encodeURIComponent(stateVersion)}`;
+    const q = `token=${encodeURIComponent(TOKEN || '')}&la=${last}&le=${encodeURIComponent(logEpoch)}` +
+      `&v=${encodeURIComponent(stateVersion)}${waiting ? '&wait=1' : ''}`;
     const fresh = await api('/api/state?' + q);
+    // ask again at once after a long poll; a quick "same" (server not holding) keeps 350 ms
+    if (waiting && !(fresh.same && performance.now() - asked < 200)) next = 0;
     failures = 0;
     if (fresh.same && STATE) return; // nothing changed - keep what is on screen
     STATE = fresh;
@@ -204,8 +213,9 @@ async function poll() {
     render();
   } catch (e) {
     if (++failures === 3) toast(t('conn.lost'));
+    next = 1000;
   } finally {
-    setTimeout(poll, 350);
+    setTimeout(poll, next);
   }
 }
 
@@ -442,7 +452,7 @@ function placeDeck() {
 // that player to the pot in a handful of steps (not a smooth slide). The server says how long
 // ago each payment happened (ms_ago), so every browser runs the same animation on the same
 // clock: a browser that hears about it a little later just starts a few frames in.
-const CHIP_DELAY = 250;  // ms after the payment the chips start moving (covers the poll gap)
+const CHIP_DELAY = 80;   // ms after the payment the chips start moving (covers network jitter)
 const CHIP_DUR = 700;    // ms the flight takes
 const CHIP_STEPS = 7;    // frames shown along the way
 const chipSeen = new Set();
