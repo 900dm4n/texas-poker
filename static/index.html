@@ -43,6 +43,7 @@
       <div class="spacer"></div>
       <div id="lobby-pin" class="pin-chip hidden"></div>
       <button id="change-pin-btn" class="btn hidden" data-i18n="lobby.change_pin"></button>
+      <button id="master-btn" class="btn hidden" data-i18n="lobby.master"></button>
       <div id="lobby-me" class="me-chip"></div>
       <button id="edit-profile-btn" class="btn" data-i18n="lobby.edit_profile"></button>
       <button id="leave-btn" class="btn ghost" data-i18n="lobby.leave"></button>
@@ -53,7 +54,6 @@
         <div class="panel-head">
           <h2><span data-i18n="lobby.players"></span> <span id="slot-count" class="count"></span></h2>
           <div class="spacer"></div>
-          <button id="claim-host-btn" class="btn small hidden" data-i18n="host.take_back"></button>
           <button id="transfer-host-btn" class="btn small hidden" data-i18n="host.transfer"></button>
         </div>
         <div id="transfer-bar" class="transfer-bar hidden">
@@ -190,17 +190,32 @@
   </div>
 </div>
 
-<!-- choose (server PC, first time) or change (host) the lobby PIN -->
+<!-- the host changes the lobby PIN -->
 <div id="setpin-modal" class="modal hidden">
   <div class="panel modal-card setpin-card">
     <div class="pin-lock">🔒</div>
-    <h2 id="setpin-title"></h2>
+    <h2 data-i18n="setpin.title"></h2>
     <p class="hint" data-i18n="setpin.text"></p>
     <input id="setpin-input" class="pin-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="PIN">
     <div id="setpin-error" class="error"></div>
     <div class="modal-actions">
       <button id="setpin-cancel" class="btn ghost" data-i18n="lobby.cancel"></button>
       <button id="setpin-save" class="btn primary" data-i18n="setpin.save"></button>
+    </div>
+  </div>
+</div>
+
+<!-- enter the Master Code (shown in the server window) to become the host -->
+<div id="master-modal" class="modal hidden">
+  <div class="panel modal-card setpin-card">
+    <div class="pin-lock">👑</div>
+    <h2 data-i18n="master.title"></h2>
+    <p class="hint" data-i18n="master.text"></p>
+    <input id="master-input" class="pin-input master" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="Master Code">
+    <div id="master-error" class="error"></div>
+    <div class="modal-actions">
+      <button id="master-cancel" class="btn ghost" data-i18n="lobby.cancel"></button>
+      <button id="master-ok" class="btn primary" data-i18n="master.ok"></button>
     </div>
   </div>
 </div>

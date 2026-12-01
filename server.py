@@ -71,8 +71,8 @@ LOG_EN = {
     "game_started": "Game started: {n} players, {chips} chips each, blinds {sb}/{bb}",
     "auto_act": "{name} is disconnected - auto {action}",
     "timeout": "{name} ran out of time - auto {action}",
-    "pin_set": "{name} set the lobby PIN code",
     "pin_changed": "{name} changed the lobby PIN code",
+    "master_host": "{name} entered the Master Code and is now the host",
     "turn_time": "Turn timer set to {sec} seconds",
     "turn_time_off": "Turn timer turned off",
     "ended": "Everyone was returned to the lobby",
@@ -96,17 +96,16 @@ ERR_EN = {
     "bb_too_big": "Big blind must be at most half the starting chips",
     "turn_time_invalid": "Turn time must be Off, 15, 20, 30 or 45 seconds",
     "pin_required": "Enter the lobby PIN code first",
-    "pin_not_set": "The host hasn't set the lobby PIN code yet - please wait",
     "pin_wrong": "Wrong PIN code ({left} tries left)",
     "pin_locked": "Too many wrong tries - wait {sec} seconds",
     "pin_format": "The PIN code must be exactly 4 digits",
-    "set_pin_first": "Set the lobby PIN code first",
+    "master_wrong": "Wrong Master Code ({left} tries left)",
+    "master_format": "The Master Code must be exactly 6 digits",
     "game_running": "A game is already running",
     "need_players": "Need at least {min} players to start",
     "no_game": "No game is running",
     "bad_amount": "Invalid amount",
-    "bad_host_target": "Only a real player who is not on the server computer can be made host",
-    "server_pc_only": "Only a player on the server computer can do that",
+    "bad_host_target": "Only a real, online player can be made host",
     "bad_request": "Bad request",
 }
 
@@ -153,8 +152,9 @@ class App:
         self.players = {}   # id -> player dict
         self.tokens = {}    # secret token -> id
         self.order = []     # join order
+        # Nobody is the host until a player enters the Master Code (printed in the server
+        # window at startup). The host can also hand the role over with "Transfer Host".
         self.host_id = None
-        self.host_manual = False  # True after "Transfer Host" (overrides the server-PC default)
         self.settings = {"chips": 10000, "sb": 50, "bb": 100, "turn_time": 20}
         self.game = None
         self.game_ids = []
@@ -163,11 +163,14 @@ class App:
         self.server_ip = (lan_ips() or ["127.0.0.1"])[0]
         self.local_ips = set(lan_ips())
         self.kicked = {}      # token -> time, so the kicked client can be told why
-        # Lobby PIN: players on other devices must enter it before they can even see the
-        # join page. The first player on the server PC chooses it; the host can change it.
-        self.pin = None
+        # Lobby PIN (4 digits): devices must enter it before they can even see the join page.
+        # Master Code (6 digits): entering it in the lobby makes that player the host.
+        # Both are random for every server start and printed in the server window.
+        self.pin = f"{secrets.randbelow(10 ** 4):04d}"
+        self.master = f"{secrets.randbelow(10 ** 6):06d}"
         self.passes = {}      # access pass (given for a correct PIN) -> ip it was given to
         self.pin_fails = {}   # ip -> {"n": wrong tries, "locks": times locked, "until": time}
+        self.master_fails = {}  # the same, for wrong Master Codes
         self.bot_key = None   # the turn a bot is currently "thinking" about
         self.bot_at = 0.0     # when that bot will act
 
@@ -207,36 +210,14 @@ class App:
     def _server_pc(self, p):
         return not p.get("bot") and self.is_local(p.get("ip", ""))
 
-    def can_manage(self, p, ip):
-        """The host, and anyone on the server computer, can manage the lobby."""
-        return p["id"] == self.host_id or self.is_local(ip)
+    def can_manage(self, p, ip=None):
+        """Only the host manages the lobby (the server PC has no special powers)."""
+        return p["id"] == self.host_id
 
     def _require_manage(self, p, ip):
         if not self.can_manage(p, ip):
             raise ApiError("only_manager")
 
-    def _set_host(self, pid, manual):
-        if self.host_id != pid:
-            self.host_id = pid
-            if pid:
-                self.log("now_host", name=self.players[pid]["name"])
-        self.host_manual = manual
-
-    def _pick_host(self):
-        """By default the player on the server PC is the host. A host chosen with
-        "Transfer Host" keeps it while online; otherwise it falls back to the server PC."""
-        host = self.players.get(self.host_id)
-        host_ok = bool(host) and not host.get("bot") and self._online(host)
-        if host_ok and self.host_manual:
-            return
-        humans = [p for p in self._humans() if self._online(p)]
-        local = [p for p in humans if self._server_pc(p)]
-        if local:
-            if host_ok and self._server_pc(host):
-                return
-            self._set_host(local[0]["id"], False)
-        elif not host_ok:
-            self._set_host(humans[0]["id"] if humans else (self._humans() or [{"id": None}])[0]["id"], False)
 
     def _remove(self, pid, key="left"):
         p = self.players.pop(pid, None)
@@ -246,10 +227,8 @@ class App:
         self.order.remove(pid)
         self.quit_ids.discard(pid)
         self.log(key, name=p["name"])
-        if self.host_id == pid:
+        if self.host_id == pid:  # the host left: nobody is host until the Master Code is entered
             self.host_id = None
-            self.host_manual = False
-            self._pick_host()
 
     def _end_game(self, key="ended"):
         if self.game:
@@ -258,49 +237,64 @@ class App:
         self.game_ids = []
         self.quit_ids = set()
 
-    # ---- lobby PIN
+    # ---- lobby PIN / Master Code
     def has_access(self, ip, pass_):
         """May this device see the join page / join? The server PC always may."""
-        return self.is_local(ip) or (self.pin is not None and pass_ in self.passes)
+        return self.is_local(ip) or pass_ in self.passes
+
+    @staticmethod
+    def _check_code(fails, ip, given, secret, wrong_code):
+        """Compare a typed code; wrong tries from one device are limited (then it must wait,
+        30 s doubling up to 5 min)."""
+        now = time.time()
+        f = fails.setdefault(ip, {"n": 0, "locks": 0, "until": 0})
+        if now < f["until"]:
+            raise ApiError("pin_locked", sec=int(f["until"] - now) + 1)
+        if not secrets.compare_digest(given, secret):
+            f["n"] += 1
+            if f["n"] >= PIN_TRIES:
+                wait = min(PIN_LOCK[1], PIN_LOCK[0] * 2 ** f["locks"])
+                f.update(n=0, locks=f["locks"] + 1, until=now + wait)
+                raise ApiError("pin_locked", sec=wait)
+            raise ApiError(wrong_code, left=PIN_TRIES - f["n"])
+        fails.pop(ip, None)
 
     def check_pin(self, data, ip):
         """A device enters the lobby PIN. Right -> an access pass; wrong tries are limited."""
         with self.lock:
-            now = time.time()
-            f = self.pin_fails.setdefault(ip, {"n": 0, "locks": 0, "until": 0})
-            if now < f["until"]:
-                raise ApiError("pin_locked", sec=int(f["until"] - now) + 1)
-            if self.pin is None:
-                raise ApiError("pin_not_set")
-            pin = str(data.get("pin", "")).strip()
-            if not secrets.compare_digest(pin, self.pin):
-                f["n"] += 1
-                if f["n"] >= PIN_TRIES:
-                    wait = min(PIN_LOCK[1], PIN_LOCK[0] * 2 ** f["locks"])
-                    f.update(n=0, locks=f["locks"] + 1, until=now + wait)
-                    raise ApiError("pin_locked", sec=wait)
-                raise ApiError("pin_wrong", left=PIN_TRIES - f["n"])
-            self.pin_fails.pop(ip, None)
+            self._check_code(self.pin_fails, ip, str(data.get("pin", "")).strip(), self.pin, "pin_wrong")
             pass_ = secrets.token_urlsafe(16)
             self.passes[pass_] = ip
             return {"pass": pass_}
 
+    def master_code(self, data, ip):
+        """A player in the lobby enters the Master Code and becomes the host."""
+        with self.lock:
+            p = self._player(data.get("token"))
+            code = str(data.get("code", "")).strip()
+            if len(code) != 6 or not code.isdigit() or not code.isascii():
+                raise ApiError("master_format")
+            self._check_code(self.master_fails, ip, code, self.master, "master_wrong")
+            if self.host_id != p["id"]:
+                self.host_id = p["id"]
+                self.log("master_host", name=p["name"])
+            return {"ok": True}
+
     def set_pin(self, data, ip):
-        """Choose (server PC, first time) or change (host / server PC) the lobby PIN."""
+        """The host changes the lobby PIN."""
         with self.lock:
             p = self._player(data.get("token"))
             self._require_manage(p, ip)
             pin = str(data.get("pin", "")).strip()
             if len(pin) != 4 or not pin.isdigit() or not pin.isascii():
                 raise ApiError("pin_format")
-            first = self.pin is None
             if pin != self.pin:
                 self.pin = pin
                 # devices that only entered the old PIN must enter the new one; devices with
                 # a player in the lobby keep theirs (so a page refresh doesn't lock them out)
                 joined_ips = {q.get("ip") for q in self.players.values() if not q.get("bot")}
                 self.passes = {k: v for k, v in self.passes.items() if v in joined_ips}
-                self.log("pin_set" if first else "pin_changed", name=p["name"])
+                self.log("pin_changed", name=p["name"])
             return {"ok": True}
 
     # ---- API
@@ -318,11 +312,8 @@ class App:
                 p = self.players[old]
                 p.update(name=name, avatar=avatar, ip=ip, last_seen=time.time())
                 return {"token": p["token"], "id": p["id"]}
-            if not self.is_local(ip):  # new player from another device: PIN first
-                if self.pin is None:
-                    raise ApiError("pin_not_set")
-                if data.get("pass") not in self.passes:
-                    raise ApiError("pin_required")
+            if not self.is_local(ip) and data.get("pass") not in self.passes:  # PIN first
+                raise ApiError("pin_required")
             if len(self.players) >= MAX_PLAYERS:
                 raise ApiError("lobby_full", max=MAX_PLAYERS)
             taken = {p["name"].lower() for p in self.players.values()}
@@ -336,7 +327,6 @@ class App:
             self.tokens[token] = pid
             self.order.append(pid)
             self.log("joined", name=name)
-            self._pick_host()
             return {"token": token, "id": pid}
 
     def leave(self, data):
@@ -372,7 +362,7 @@ class App:
             return {"ok": True, "id": pid}
 
     def kick(self, data, ip):
-        """Remove a bot or a joined player (host / server PC only, lobby only)."""
+        """Remove a bot or a joined player (host only, lobby only)."""
         with self.lock:
             p = self._player(data.get("token"))
             self._require_manage(p, ip)
@@ -393,28 +383,17 @@ class App:
             return {"ok": True}
 
     def transfer_host(self, data, ip):
-        """Make a real (remote) player the host. Server-PC players and bots can't be chosen."""
+        """The host hands the role to another real, online player."""
         with self.lock:
             p = self._player(data.get("token"))
             self._require_manage(p, ip)
             target = self.players.get(data.get("id"))
             if not target:
                 raise ApiError("player_gone")
-            if target.get("bot") or self._server_pc(target) or target["id"] == self.host_id \
-                    or not self._online(target):
+            if target.get("bot") or target["id"] == self.host_id or not self._online(target):
                 raise ApiError("bad_host_target")
             self.host_id = target["id"]
-            self.host_manual = True
             self.log("host_transfer", by=p["name"], name=target["name"])
-            return {"ok": True}
-
-    def claim_host(self, data, ip):
-        """A player on the server PC takes the host role back."""
-        with self.lock:
-            p = self._player(data.get("token"))
-            if not self.is_local(ip):
-                raise ApiError("server_pc_only")
-            self._set_host(p["id"], False)
             return {"ok": True}
 
     def update_settings(self, data, ip):
@@ -453,8 +432,6 @@ class App:
             self._require_manage(p, ip)
             if self.game:
                 raise ApiError("game_running")
-            if self.pin is None:
-                raise ApiError("set_pin_first")
             seated = [self.players[pid] for pid in self.order if self._online(self.players[pid])]
             if len(seated) < MIN_PLAYERS:
                 raise ApiError("need_players", min=MIN_PLAYERS)
@@ -506,7 +483,7 @@ class App:
             return {"ok": True}
 
     def end_game(self, data, ip):
-        """"Return All To Lobby" (host / server PC)."""
+        """"Return All To Lobby" (host)."""
         with self.lock:
             p = self._player(data.get("token"))
             self._require_manage(p, ip)
@@ -527,7 +504,6 @@ class App:
                 for pid in list(self.order):
                     self._remove(pid)
                 self.game, self.game_ids, self.quit_ids = None, [], set()
-            self._pick_host()
             g = self.game
             if g:
                 g.tick()
@@ -612,8 +588,6 @@ class App:
                         "is_host": me["id"] == self.host_id,
                         "server_pc": self.is_local(ip),
                         "can_manage": self.can_manage(me, ip),
-                        # the server PC must choose the lobby PIN before anything else
-                        "must_set_pin": self.pin is None and self.can_manage(me, ip),
                         "quit": in_lobby} if me else None,
                 "kicked": kicked,
                 "phase": "game" if self.game and not in_lobby else "lobby",
@@ -745,6 +719,8 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
         if path.endswith(".svg"):
             ctype = "image/svg+xml"
+        elif path.endswith(".webp"):
+            ctype = "image/webp"
         elif path.endswith(".js"):
             ctype = "text/javascript; charset=utf-8"
         elif path.endswith((".css", ".html")):
@@ -824,7 +800,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/add_bot": lambda d: APP.add_bot(d, ip),
                   "/api/kick": lambda d: APP.kick(d, ip),
                   "/api/transfer_host": lambda d: APP.transfer_host(d, ip),
-                  "/api/claim_host": lambda d: APP.claim_host(d, ip),
+                  "/api/master": lambda d: APP.master_code(d, ip),
                   "/api/set_pin": lambda d: APP.set_pin(d, ip)}
         fn = routes.get(urlparse(self.path).path)
         if not fn:
@@ -846,6 +822,25 @@ def ticker():
         except Exception as e:  # never let the housekeeping thread die
             print("tick error:", e)
         time.sleep(0.5)
+
+
+def enable_colors():
+    """Turn on colour codes in the Windows console (cmd.exe needs it switched on).
+    Returns False when the output can't show colours (e.g. redirected to a file)."""
+    if not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            handle = k32.GetStdHandle(-11)  # standard output
+            mode = ctypes.c_ulong()
+            if not k32.GetConsoleMode(handle, ctypes.byref(mode)):
+                return False
+            k32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        except (AttributeError, OSError):
+            return False
+    return True
 
 
 def main():
@@ -881,9 +876,10 @@ def main():
     print(line)
     print(f"  Avatars folder: {AVATAR_DIR}")
     print(line)
-    print("  WARNING: Remember to set the PIN code for your lobby!")
-    print("  Join from THIS computer first - you will be asked to choose a 4-digit PIN.")
-    print("  Players on other devices must enter it before they can join.")
+    pin_c, master_c, off = ("\033[1;30;43m", "\033[1;97;45m", "\033[0m") if enable_colors() else ("", "", "")
+    print(f"  LOBBY PIN CODE:  {pin_c}  {APP.pin}  {off}    give this to the players - they enter it to join")
+    print(f"  MASTER CODE:     {master_c} {APP.master} {off}    keep it secret - enter it in the lobby to become the HOST")
+    print("  (new codes are made every time the server starts)")
     print(line)
     print("  Press Ctrl+C to stop the server.")
     print(line, flush=True)

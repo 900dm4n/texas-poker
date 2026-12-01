@@ -57,12 +57,31 @@ function toast(msg, good = false) {
 }
 const toastErr = (e) => toast(errText(e));
 
+// Card faces: the public-domain "Vector Playing Cards" set (static/cards; see README).
+// Number cards and aces are SVG, the detailed J / Q / K pictures are WebP to keep them small.
+// Our own big corner rank + suit is drawn over the picture's small one, so cards stay
+// readable at phone size.
+function cardFile(code) {
+  const r = code[0] === 'T' ? '10' : code[0];
+  return `/static/cards/${r}${code[1].toUpperCase()}.${'JQK'.includes(r) ? 'webp' : 'svg'}`;
+}
+
 function cardHTML(code, cls = '') {
   if (!code || code === 'XX') return `<div class="card back ${cls}"></div>`;
   const r = code[0] === 'T' ? '10' : code[0];
   const s = code[1];
   const red = s === 'h' || s === 'd' ? 'red' : '';
-  return `<div class="card ${red} ${cls}" data-card="${code}"><span class="cr">${r}<i>${SUIT[s]}</i></span><span class="cs">${SUIT[s]}</span></div>`;
+  return `<div class="card ${red} ${cls}" data-card="${code}"><img class="art" src="${cardFile(code)}" alt="" draggable="false">` +
+    `<span class="cr${r === '10' ? ' ten' : ''}">${r}<i>${SUIT[s]}</i></span></div>`;
+}
+
+// Load every card picture once when the game opens, so a card flipping face up never
+// shows up blank for a moment.
+let cardsPreloaded = false;
+function preloadCards() {
+  if (cardsPreloaded) return;
+  cardsPreloaded = true;
+  for (const r of 'A23456789TJQK') for (const s of 'shdc') new Image().src = cardFile(r + s);
 }
 
 // highlight class for a card given a best-hand object
@@ -77,7 +96,7 @@ function showScreen(name) {
   const was = document.body.dataset.screen;
   for (const s of ['join', 'lobby', 'game']) $('screen-' + s).classList.toggle('hidden', s !== name);
   document.body.dataset.screen = name;
-  if (name === 'game' && was !== 'game') applyScale();
+  if (name === 'game' && was !== 'game') { applyScale(); preloadCards(); }
 }
 
 function avatarGrid(el, selected, onPick) {
@@ -181,11 +200,10 @@ function render() {
   if (!STATE.you) {
     if (TOKEN) { TOKEN = null; store.set('poker_token', null); }
     $('setpin-modal').classList.add('hidden');
+    $('master-modal').classList.add('hidden');
     showScreen('join');
     return;
   }
-  // the server PC chooses the lobby PIN before anything else
-  if (STATE.you.must_set_pin && $('setpin-modal').classList.contains('hidden')) openSetPin(true);
   if (STATE.phase === 'game') {
     showScreen('game');
     renderGame();
@@ -195,21 +213,18 @@ function render() {
   }
 }
 
-// ------------------------------------------------------------------ lobby PIN
+// ------------------------------------------------------------------ lobby PIN / Master Code
 // Devices without the PIN never get this app: the server sends them a bare PIN box
-// (lock.html). Here the server PC chooses the PIN and the host can change it.
-let setPinFirst = false;
-function openSetPin(first) {
-  setPinFirst = first;
-  $('setpin-title').textContent = t(first ? 'setpin.title_first' : 'setpin.title_change');
-  $('setpin-cancel').classList.toggle('hidden', first); // the first PIN can't be skipped
-  $('setpin-input').value = '';
-  $('setpin-error').textContent = '';
-  $('setpin-modal').classList.remove('hidden');
-  setTimeout(() => $('setpin-input').focus(), 0);
+// (lock.html). The PIN and the Master Code are made at server start and shown in the
+// server window. Entering the Master Code makes you the host; the host can change the PIN.
+function openCodeModal(id) {
+  $(id + '-input').value = '';
+  $(id + '-error').textContent = '';
+  $(id + '-modal').classList.remove('hidden');
+  setTimeout(() => $(id + '-input').focus(), 0);
 }
 
-const digitsOnly = (el) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 4); });
+const digitsOnly = (el) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, el.maxLength); });
 
 // ------------------------------------------------------------------ events
 function bindEvents() {
@@ -221,13 +236,28 @@ function bindEvents() {
     try {
       await api('/api/set_pin', { token: TOKEN, pin });
       $('setpin-modal').classList.add('hidden');
-      toast(t(setPinFirst ? 'setpin.done_first' : 'setpin.done_change', { pin }), true);
+      toast(t('setpin.done', { pin }), true);
     } catch (e) { $('setpin-error').textContent = errText(e); }
   };
   $('setpin-save').addEventListener('click', savePin);
   $('setpin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') savePin(); });
   $('setpin-cancel').addEventListener('click', () => $('setpin-modal').classList.add('hidden'));
-  $('change-pin-btn').addEventListener('click', () => openSetPin(false));
+  $('change-pin-btn').addEventListener('click', () => openCodeModal('setpin'));
+
+  digitsOnly($('master-input'));
+  const sendMaster = async () => {
+    const code = $('master-input').value;
+    if (code.length !== 6) { $('master-error').textContent = t('err.master_format'); return; }
+    try {
+      await api('/api/master', { token: TOKEN, code });
+      $('master-modal').classList.add('hidden');
+      toast(t('master.done'), true);
+    } catch (e) { $('master-error').textContent = errText(e); $('master-input').value = ''; }
+  };
+  $('master-ok').addEventListener('click', sendMaster);
+  $('master-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMaster(); });
+  $('master-cancel').addEventListener('click', () => $('master-modal').classList.add('hidden'));
+  $('master-btn').addEventListener('click', () => openCodeModal('master'));
 
   const doJoin = async () => {
     const name = $('join-name').value.trim();
@@ -296,7 +326,6 @@ function bindEvents() {
   // host transfer
   $('transfer-host-btn').addEventListener('click', () => { transferMode = !transferMode; transferTarget = null; renderLobby(); });
   $('transfer-cancel').addEventListener('click', () => { transferMode = false; transferTarget = null; renderLobby(); });
-  $('claim-host-btn').addEventListener('click', () => api('/api/claim_host', { token: TOKEN }).catch(toastErr));
 
   // match / game
   const returnAll = () => {
@@ -422,7 +451,7 @@ function placeTableMsg() {
   const msg = $('table-msg');
   msg.classList.remove('no-room');
   if (!msg.textContent.trim() || !msg.offsetParent) return;
-  const r = msg.getBoundingClientRect(), gap = MIN_GAP * SCALE;
+  const r = msg.getBoundingClientRect(), gap = FIT_GAP * SCALE;
   const hit = [...document.querySelectorAll('#seats .bet, #seats .seat-box, #seats .seat-cards, #seats .seat-status, #seats .me-tags, #pot:not(.off-table), #deck:not(.no-room)')]
     .map((e) => e.getBoundingClientRect()).filter((b) => b.width && b.height)
     .some((b) => gapBetween(r, b) < gap);
@@ -434,13 +463,36 @@ function placeTableMsg() {
 // bar, the corner panels, the action bar, the board or the screen edge), the oval is first
 // spread wider, then all seats shrink together a step at a time until everything has room.
 // The size is chosen once per hand (it only shrinks during a hand), so nothing jumps around.
-const SEAT_K = [1, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64, 0.58];
+const SEAT_K = [1, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64, 0.58, 0.53, 0.48];
 const SEAT_SPREAD = [0, 3, 6, 9, 12]; // % added to the oval's horizontal radius
 const ME_MIN_K = 0.86;                // my own seat (and cards) never gets smaller than this
-const ME_SLOTS = [1.7, 2.2, 2.7];     // my seat's share of the oval (other seats: 1 each)
-// k = seat number counted clockwise from me (0 = me, always at the bottom centre)
-function seatAngle(k, n, meSlot) {
-  return (90 + (k === 0 ? 0 : (360 / (n - 1 + meSlot)) * (meSlot / 2 + k - 0.5))) * (Math.PI / 180);
+const MIN_GAP = 2;                    // smallest allowed gap between table elements (design px)
+const FIT_GAP = MIN_GAP + 0.5;         // the fitter aims a little wider than MIN_GAP: sub-pixel
+                                      // rounding (text, 0.1 px positions) can never eat the gap
+const ME_SLOTS = [1.7, 2.2, 2.7];     // my seat's share of the track (other seats: 1 each)
+const TRACK = { compact: [42, 39], desktop: [44, 41] }; // track half-width / half-height, % of table area
+
+// Where seat k sits on the track, as a fraction 0..1 of the way round (clockwise from me;
+// k = 0 = me, always at the bottom centre).
+function seatT(k, n, meSlot) {
+  return k === 0 ? 0 : (meSlot / 2 + k - 0.5) / (n - 1 + meSlot);
+}
+
+// Seats sit on a racetrack path that follows the table's shape: straight top and bottom
+// rows joined by half-circle ends. Seats are spaced evenly along it (by distance), so big
+// tables get rows along the top and bottom. Returns the spot (% of the table area) and the
+// outward direction there (ang, radians) - bets are placed from the seat toward the felt.
+function trackPoint(t, rxPct, ryPct) {
+  const area = $('table-area'), W = area.clientWidth || 1, H = area.clientHeight || 1;
+  const A = (rxPct / 100) * W, B = (ryPct / 100) * H, R = Math.min(A, B), S = A - R;
+  const arc = Math.PI * R;
+  let d = ((t % 1) + 1) % 1 * (4 * S + 2 * arc), x, y, a;
+  if (d < S) { x = -d; y = B; a = Math.PI / 2; }                                   // bottom row, going left
+  else if ((d -= S) < arc) { a = Math.PI / 2 + d / R; x = -S + R * Math.cos(a); y = R * Math.sin(a); } // left end
+  else if ((d -= arc) < 2 * S) { x = -S + d; y = -B; a = -Math.PI / 2; }           // top row
+  else if ((d -= 2 * S) < arc) { a = 1.5 * Math.PI + d / R; x = S + R * Math.cos(a); y = R * Math.sin(a); } // right end
+  else { d -= arc; x = S - d; y = B; a = Math.PI / 2; }                             // bottom row, back to me
+  return { x: 50 + (x / W) * 100, y: 50 + (y / H) * 100, ang: a };
 }
 const PULL_IN = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7]; // how far a seat may move toward the centre
 let seatFit = { key: null, ki: 0, si: 0, mi: 0 };
@@ -456,17 +508,17 @@ function visRect(e) {
 
 function applySeatParams(ki, si, mi = 0) {
   const compact = compactMQ.matches;
-  const rx = (compact ? 42 : 44) + SEAT_SPREAD[si], ry = compact ? 39 : 41, k = SEAT_K[ki];
-  const obst = fixedObstacles(), B = screenBounds(), gap = MIN_GAP * SCALE;
+  const [rx0, ry] = compact ? TRACK.compact : TRACK.desktop, rx = rx0 + SEAT_SPREAD[si], k = SEAT_K[ki];
+  const obst = fixedObstacles(), B = screenBounds(), gap = FIT_GAP * SCALE;
   document.querySelectorAll('#seats .seat').forEach((el) => {
-    const a = seatAngle(+el.dataset.k, +el.dataset.n, ME_SLOTS[mi]);
-    el.dataset.ang = a;
+    const p = trackPoint(seatT(+el.dataset.k, +el.dataset.n, ME_SLOTS[mi]), rx, ry);
+    el.dataset.ang = p.ang;
     el.style.scale = String(el.classList.contains('me') ? Math.max(k, ME_MIN_K) : k);
     // a seat that runs into a corner panel, a bar, the board or the screen edge moves in
     // along its own line toward the centre (only as far as needed)
     for (const f of PULL_IN) {
-      el.style.left = (50 + rx * f * Math.cos(a)) + '%';
-      el.style.top = (50 + ry * f * Math.sin(a)) + '%';
+      el.style.left = (50 + (p.x - 50) * f) + '%';
+      el.style.top = (50 + (p.y - 50) * f) + '%';
       if (!el.classList.contains('me') && seatHitsFixed(el, obst, B, gap)) continue;
       break;
     }
@@ -492,6 +544,12 @@ function fixedObstacles() {
   return els.map(visRect).filter(Boolean);
 }
 
+// Where the fixed things (bars, board, corner panels) are; when it changes - e.g. the log
+// fills in after the seats were placed - the seats are checked again.
+function obstacleSig() {
+  return fixedObstacles().map((r) => [r.left, r.top, r.right, r.bottom].map(Math.round).join()).join('|');
+}
+
 function screenBounds() { // the area seats must stay inside (clear of the notch / island)
   const sr = $('screen-game').getBoundingClientRect();
   const tb = getComputedStyle(document.querySelector('#screen-game .topbar'));
@@ -499,7 +557,7 @@ function screenBounds() { // the area seats must stay inside (clear of the notch
 }
 
 function seatConflicts() { // 0 = every gap is big enough; otherwise how badly things crowd
-  const gap = MIN_GAP * SCALE, seats = seatPartRects(), obst = fixedObstacles(), B = screenBounds();
+  const gap = FIT_GAP * SCALE, seats = seatPartRects(), obst = fixedObstacles(), B = screenBounds();
   const short = (a, b) => Math.max(0, gap - gapBetween(a, b));
   let score = 0;
   for (let i = 0; i < seats.length; i++) {
@@ -518,6 +576,7 @@ function fitSeats() {
   const sg = $('screen-game');
   const key = JSON.stringify([g.hand_no, g.seats.length, compactMQ.matches, sg.clientWidth, sg.clientHeight, $('table-area').style.bottom]);
   if (seatFit.key !== key) seatFit = { key, ki: 0, si: 0, mi: 0 };
+  seatFit.obst = obstacleSig();
   applySeatParams(seatFit.ki, seatFit.si, seatFit.mi);
   if (seatConflicts() > 0) {
     // biggest seats first; for each size try more room around my seat, then a wider oval
@@ -545,7 +604,7 @@ function fitSeats() {
 function placeBets() {
   const area = $('table-area'), W = area.clientWidth, H = area.clientHeight;
   const compact = compactMQ.matches, OX = compact ? 96 : 118, OY = compact ? 42 : 84;
-  const gap = MIN_GAP * SCALE;
+  const gap = FIT_GAP * SCALE;
   const avoid = seatPartRects().flat().concat(fixedObstacles());
   const cands = [];
   for (let t = -30; t <= 120; t += 6) for (const s of [0, 12, -12, 24, -24, 36, -36, 48, -48, 60, -60]) cands.push([t, s]);
@@ -604,7 +663,7 @@ function updateDepthNote() {
 
 // ------------------------------------------------------------------ lobby
 function canBeHost(p) {
-  return !p.bot && !p.server_pc && !p.is_host && p.online;
+  return !p.bot && !p.is_host && p.online;
 }
 
 function renderLobby() {
@@ -617,18 +676,20 @@ function renderLobby() {
     $('lobby-me').innerHTML = `<img src="${avatarUrl(you.avatar)}" alt=""><span>${esc(you.name)}</span>${isHost ? `<b class="host-badge">${esc(t('lobby.host'))}</b>` : ''}`;
   }
 
-  // lobby PIN: everyone in the lobby sees it; the host (and the server PC) can change it
+  // lobby PIN: everyone in the lobby sees it; the host can change it. Everyone else gets
+  // "Enter Master Code" (the code in the server window makes you the host).
   if (changed('lobbyPin', [L.pin, canManage])) {
     $('lobby-pin').classList.toggle('hidden', !L.pin);
     $('lobby-pin').innerHTML = L.pin ? `🔒 ${esc(t('lobby.pin'))} <b>${esc(L.pin)}</b>` : '';
     $('change-pin-btn').classList.toggle('hidden', !canManage || !L.pin);
+    $('master-btn').classList.toggle('hidden', canManage);
+    if (canManage) $('master-modal').classList.add('hidden');
   }
 
   // host buttons
   const eligible = L.players.filter(canBeHost);
   $('transfer-host-btn').classList.toggle('hidden', !canManage || running);
   $('transfer-host-btn').classList.toggle('active', transferMode);
-  $('claim-host-btn').classList.toggle('hidden', !(you.server_pc && !isHost));
   $('transfer-bar').classList.toggle('hidden', !transferMode);
   if (transferMode) $('transfer-hint').textContent = eligible.length ? t('host.pick_hint') : t('host.no_one');
 
@@ -756,7 +817,7 @@ function renderSettings(L, canManage) {
   $('start-btn').disabled = !(canManage && online >= L.min);
   $('start-btn').classList.toggle('hidden', !canManage);
   $('start-note').textContent = !canManage
-    ? t('set.wait_host', { name: host ? host.name : '?' })
+    ? (host ? t('set.wait_host', { name: host.name }) : t('set.no_host'))
     : online < L.min ? t('set.need', { min: L.min }) : t('set.ready', { n: online });
 }
 
@@ -844,6 +905,7 @@ function renderGame() {
   placePot();
   renderLog();
   renderRanksHighlight(g.my_best);
+  if (seatFit.key && $('table-area').offsetParent && obstacleSig() !== seatFit.obst) fitSeats();
   renderResult(g, showdown);
   renderGameOver(g, you);
 }
@@ -976,7 +1038,7 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
 
   const n = g.seats.length;
   const myIdx = Math.max(0, g.seats.findIndex((s) => s.id === you.id));
-  const RX = compact ? 42 : 44, RY = compact ? 39 : 41;
+  const [RX, RY] = compact ? TRACK.compact : TRACK.desktop;
   // bet chips sit a fixed pixel distance from their seat, toward the table centre,
   // so they clear the seat box + status label whatever the table size is
   const OX = compact ? 96 : 118, OY = compact ? 42 : 84;
@@ -984,9 +1046,8 @@ function renderSeats(g, you, mySeat, tableBest, showdown) {
   g.seats.forEach((s, i) => {
     const k = (i - myIdx + n) % n;
     // my seat is wider (big cards, my status + bet beside it), so it gets a bigger slice
-    // of the oval and my neighbours sit a little further away
-    const ang = seatAngle(k, n, ME_SLOTS[0]);
-    const x = 50 + RX * Math.cos(ang), y = 50 + RY * Math.sin(ang);
+    // of the track and my neighbours sit a little further away
+    const { x, y, ang } = trackPoint(seatT(k, n, ME_SLOTS[0]), RX, RY);
     const betPos = `left:calc(${x}% - ${(OX * Math.cos(ang)).toFixed(1)}px);top:calc(${y}% - ${(OY * Math.sin(ang)).toFixed(1)}px)`;
     const isMe = s.id === you.id;
     const cls = ['seat', isMe ? 'me' : '', s.is_current ? 'current' : '', s.folded ? 'folded' : '',
@@ -1234,16 +1295,18 @@ function renderGameOver(g, you) {
     <div class="go-card panel">
       <div class="go-title">${esc(t('over.title'))}</div>
       ${champ ? `<img src="${avatarUrl(champ.avatar)}" alt=""><div class="go-name">${esc(champ.name)}</div><div>${t('over.wins', { chips: fmt(champ.chips) })}</div>` : ''}
-      ${you.can_manage ? `<button class="btn primary big" id="go-lobby">${esc(t('over.back'))}</button>` : `<div class="hint">${esc(t('over.wait'))}</div>`}
+      ${you.can_manage ? `<button class="btn primary big" id="go-lobby">${esc(t('over.back'))}</button>`
+        : `<div class="hint">${esc(t('over.wait'))}</div><button class="btn small" id="go-master">${esc(t('lobby.master'))}</button>`}
     </div>`;
   if (you.can_manage) $('go-lobby').addEventListener('click', () => api('/api/end', { token: TOKEN }).catch(toastErr));
+  // no host (e.g. the host left during the game): anyone with the Master Code can take over
+  else $('go-master').addEventListener('click', () => openCodeModal('master'));
 }
 
 // ---- Layout check ----------------------------------------------------------------
 // Lists every pair of table elements closer than MIN_GAP (in design px, i.e. before the
 // dynamic scaling). Parts of the same seat may touch (cards rest on the seat box) and pop-ups
 // drawn over the table are ignored. Open the page with ?debug=layout to outline problems in red.
-const MIN_GAP = 2;
 function layoutParts() {
   const parts = [];
   const add = (el, group, name) => {

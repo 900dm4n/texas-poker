@@ -32,10 +32,11 @@ Play with friends, fill empty seats with **bots of three difficulty levels**.
 ![Showdown](docs/screenshots/showdown.png)
 
 ### 🏠 Lobby
-- **Lobby PIN code**: the first player on the server PC chooses a 4-digit PIN. Until a device enters it, the server sends it nothing but a bare PIN box - no game name, page, scripts, images or data - so nobody can tell what is behind it. Everyone in the lobby can see the PIN to share it, and the host can **Change PIN code** at any time (players already in the lobby stay). 5 wrong tries lock that device out for 30 seconds, doubling each time; kicked players have to enter the PIN again.
+- **Lobby PIN code**: every time the server starts it makes a random 4-digit PIN and shows it in the server window. Until a device enters it, the server sends it nothing but a bare PIN box - no game name, page, scripts, images or data - so nobody can tell what is behind it. Everyone in the lobby can see the PIN to share it, and the host can **Change PIN code** at any time (players already in the lobby stay). 5 wrong tries lock that device out for 30 seconds, doubling each time; kicked players have to enter the PIN again.
+- **Master Code**: the server also makes a secret random 6-digit Master Code, shown only in the server window. Nobody is the host until someone presses **Enter Master Code** in the lobby and types it - that player becomes the host (wrong tries are limited the same way as the PIN).
 - Shows every player's **name, avatar and local IP**, with 10 seats.
 - **Same starting chips for everyone**, plus small/big blinds, with a list of **popular tournament stacks** (WSOP Main Event 60,000 · Deep-stack 30,000 · Live tournament 20,000 · Online MTT 10,000 · Home game 5,000 · Sit & Go 1,500 · Turbo 500) — click one to apply it.
-- **Host controls**: the player on the server PC is the host by default and can **Transfer Host** to another real player. The host changes settings, presses **START**, adds/removes bots and kicks players (kicked players see *"You have been kicked"*).
+- **Host controls**: the host can **Transfer Host** to another real player. If the host leaves, nobody is host until the Master Code is entered again. The host changes settings, presses **START**, adds/removes bots and kicks players (kicked players see *"You have been kicked"*).
 - During a game: **Quit Game** (wait in the lobby — you see who is still *Cooking* and who is *Out of chips*) and **Return All To Lobby** (host).
 
 ![Lobby](docs/screenshots/lobby.png)
@@ -62,14 +63,16 @@ Fill any open seat with a computer player. Bots follow exactly the same rules an
 
 1. Download or clone this repository.
 2. Double-click **`start_poker.bat`**.
-3. The console shows the addresses, for example:
+3. The console shows the addresses and the two codes (highlighted in colour), for example:
    ```
    On this computer:      http://localhost:8000
    From other computers:  http://192.168.1.23:8000
+   LOBBY PIN CODE:   4826     give this to the players - they enter it to join
+   MASTER CODE:     193047    keep it secret - enter it in the lobby to become the HOST
    ```
-4. Open the first address on the server PC, join, and **choose the lobby PIN** (4 digits) when asked.
-5. Everyone else on the same network opens the second address (phones too) and enters the PIN.
-6. Press **Ctrl+C** in the console to stop the server.
+4. Everyone on the same network opens the second address (phones too), enters the **PIN** and joins. (The server PC itself can use the first address and doesn't need the PIN.)
+5. Whoever should run the game presses **Enter Master Code** in the lobby and types the Master Code - they become the host and can add bots, change settings and press **START**.
+6. Press **Ctrl+C** in the console to stop the server. New codes are made on every start.
 
 > **Windows Firewall:** the first time, Windows may ask whether `python.exe` may accept network connections — allow it on **Private networks**, otherwise other devices can't connect.
 
@@ -103,6 +106,7 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 | `static/app.js` | Client: lobby, table, animations, scaling, polling the server |
 | `static/i18n.js` | All on-screen text + hand/log wording |
 | `static/style.css` | Styling, including the phone layout |
+| `static/cards/` | Card faces (public-domain artwork, see Credits) |
 | `avatars/` | Avatar images |
 | `python/` | Portable Windows Python 3.14 (official *embeddable* package) |
 | `docs/screenshots/` | Images used in this README |
@@ -124,8 +128,9 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 
 This project is released under the **[MIT License](LICENSE)** — free for anyone to use, copy, modify and share, including commercially. Just keep the copyright notice.
 
-The bundled portable Python in `python/` is not covered by this license; it keeps its own PSF License (see below).
+The bundled portable Python in `python/` is not covered by this license; it keeps its own PSF License (see below). The card faces in `static/cards/` are public domain (see below).
 
 ## 📄 Credits
 
+- Card faces: [Vector Playing Cards](https://github.com/notpeter/Vector-Playing-Cards), originally by Byron Knoll, released into the public domain (or WTFPL where public domain isn't recognised). The J / Q / K pictures were converted to WebP to keep them small.
 - Portable Python: the official Windows embeddable package from [python.org](https://www.python.org/), distributed under the PSF License (see `python/LICENSE.txt`).

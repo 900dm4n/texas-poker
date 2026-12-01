@@ -156,15 +156,17 @@ select:disabled { opacity: .75; }
 .tag.stage { color: var(--gold); font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
 
 .table-area { position: absolute; top: 52px; left: 12px; right: 12px; bottom: 175px; }
+/* racetrack table: straight long sides, half-circle ends (border-radius larger than half
+   the height gives exactly that on a wide box) */
 .table {
   position: absolute; left: 13%; right: 13%; top: 13%; bottom: 13%;
-  border-radius: 50%;
+  border-radius: 9999px;
   background: radial-gradient(ellipse at 50% 30%, #8a5026, var(--wood) 60%, #3e200c);
   padding: 18px;
   box-shadow: 0 25px 60px rgba(0,0,0,.7), inset 0 3px 6px rgba(255,255,255,.15);
 }
 .felt {
-  position: relative; width: 100%; height: 100%; border-radius: 50%;
+  position: relative; width: 100%; height: 100%; border-radius: 9999px;
   background: radial-gradient(ellipse at 50% 40%, #2a9a5a 0%, var(--felt) 45%, var(--felt-dark) 100%);
   box-shadow: inset 0 0 40px rgba(0,0,0,.55), 0 0 0 3px #c9a24a;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
@@ -201,16 +203,39 @@ select:disabled { opacity: .75; }
 .card.red { color: #cc1f22; }
 .card .cr { position: absolute; top: 3px; left: 5px; font-weight: 800; font-size: 15px; line-height: 1; display: flex; flex-direction: column; align-items: center; }
 .card .cr i { font-style: normal; font-size: 12px; }
-.card .cs { position: absolute; right: 5px; bottom: 2px; font-size: 26px; line-height: 1; }
-.card.back { background: repeating-linear-gradient(45deg, #1f4fa3 0 5px, #173d80 5px 10px); border: 3px solid #fff; }
+/* classic red back: fine crosshatch inside a white border */
+.card.back {
+  background:
+    repeating-linear-gradient(45deg, rgba(255,255,255,.55) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(-45deg, rgba(255,255,255,.55) 0 1px, transparent 1px 5px),
+    linear-gradient(#d4262b, #a81419);
+  border: 3px solid #fff; box-shadow: 0 3px 6px rgba(0,0,0,.45), inset 0 0 0 1px #a81419;
+}
+
+/* card faces: the picture fills the card; our big corner index sits on a small white patch
+   that covers the picture's own (tiny) one */
+.card .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill;
+  border-radius: inherit; pointer-events: none; user-select: none; }
+.card:not(.back):not(.slot) { background: #fff; border-color: #c9c9c9; overflow: hidden; }
+.card .cr {
+  z-index: 1; top: 0 !important; left: 0 !important; padding: .2em .14em .12em .3em;
+  background: #fff; border-bottom-right-radius: .3em;
+}
+.card .cr.ten { letter-spacing: -.12em; }
+/* cards 30px+ wide: the index fits the picture's index column (left ~20%) so it never covers
+   a pip; sizes follow the card's width (cqw = 1% of it) */
+.card:not(.back):not(.slot) { container-type: size; }
+@container (min-width: 30px) {
+  .card .cr { font-size: 31cqw !important; width: 23cqw; padding: 2cqw 0 2cqw !important; letter-spacing: -.03em; }
+  .card .cr i { font-size: 23cqw !important; display: inline !important; margin-top: -1cqw; }
+  .card .cr.ten { font-size: 24cqw !important; letter-spacing: -.1em; }
+}
 .card.slot { background: rgba(0,0,0,.15); border: 2px dashed rgba(255,255,255,.18); box-shadow: none; }
 .card.big { --card-w: 54px; --card-h: 76px; width: 54px; height: 76px; }
-.card.big .cs { font-size: 32px; }
 .card.big .cr { font-size: 18px; }
 .card.sm { width: 32px; height: 44px; border-radius: 4px; }
 .card.sm .cr { font-size: 11px; top: 2px; left: 3px; }
 .card.sm .cr i { font-size: 9px; }
-.card.sm .cs { font-size: 16px; right: 3px; }
 .card.hl-core { box-shadow: 0 0 0 3px var(--gold), 0 0 18px 4px rgba(245,197,66,.85); transform: translateY(-6px); z-index: 2; }
 .card.hl-kick { box-shadow: 0 0 0 2px rgba(120,200,255,.85), 0 3px 6px rgba(0,0,0,.45); }
 .card.dim { opacity: .7; filter: saturate(.6) brightness(.85); }
@@ -223,7 +248,6 @@ select:disabled { opacity: .75; }
 .deck.no-room, .table-msg.no-room { visibility: hidden; }
 .seat-cards { display: flex; gap: 3px; height: 50px; align-items: flex-end; margin-bottom: -8px; z-index: 1; }
 .seat-cards .card:not(.big) { width: 36px; height: 50px; }
-.seat-cards .card:not(.big) .cs { font-size: 20px; }
 .seat-cards .card:not(.big) .cr { font-size: 12px; }
 .seat.me .seat-cards { height: 76px; margin-bottom: -10px; }
 .seat-box {
@@ -450,18 +474,15 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .card { width: 32px; height: 45px; border-radius: 4px; }
   .card .cr { font-size: 11px; top: 2px; left: 3px; }
   .card .cr i { font-size: 9px; }
-  .card .cs { font-size: 17px; right: 3px; }
   .card.back { border-width: 2px; }
   .card.big { width: 40px; height: 56px; }
   .card.big .cr { font-size: 13px; }
-  .card.big .cs { font-size: 22px; }
   .card.hl-core { transform: translateY(-4px); box-shadow: 0 0 0 2px var(--gold), 0 0 12px 3px rgba(245,197,66,.85); }
 
   .seat-cards { height: 32px; gap: 2px; margin-bottom: -5px; }
   .seat-cards .card:not(.big) { width: 23px; height: 32px; }
   .seat-cards .card:not(.big) .cr { font-size: 9px; top: 1px; left: 2px; }
   .seat-cards .card:not(.big) .cr i { font-size: 7px; }
-  .seat-cards .card:not(.big) .cs { font-size: 12px; right: 2px; bottom: 1px; }
   .seat.me .seat-cards { height: 52px; margin-bottom: -6px; }
   .seat-box { min-width: 0; gap: 5px; padding: 2px 9px 2px 2px; border-width: 1px; }
   .avatar-wrap img { width: 28px; height: 28px; border-width: 1px; }
@@ -549,7 +570,6 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .card.sm { width: 22px; height: 30px; }
   .card.sm .cr { font-size: 9px; }
   .card.sm .cr i { font-size: 7px; }
-  .card.sm .cs { font-size: 11px; }
   .rp-rank { font-size: 10px; }
   .rp-rank b { font-size: 11px; }
   .rp-pots { font-size: 11px; margin-top: 4px; }
@@ -581,7 +601,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .raise-row [data-q="0.5"] { display: none; }
   .seat-cards .card:not(.big) { width: 17px; height: 24px; }
   .seat-cards .card:not(.big) .cr { font-size: 7px; }
-  .seat-cards .card:not(.big) .cr i, .seat-cards .card:not(.big) .cs { display: none; }
+  .seat-cards .card:not(.big) .cr i { display: none; }
   .seat-cards .card.back { border-width: 1px; }
   .seat-name { font-size: 10px; }
   .btn.act { font-size: 12px; }
@@ -747,7 +767,6 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
 .seat.revealed .seat-cards .card:not(.big) { width: 46px; height: 64px; }
 .seat.revealed .seat-cards .card:not(.big) .cr { font-size: 15px; top: 3px; left: 5px; }
 .seat.revealed .seat-cards .card:not(.big) .cr i { font-size: 12px; display: inline; }
-.seat.revealed .seat-cards .card:not(.big) .cs { font-size: 26px; display: block; }
 .seat.top.revealed .seat-box { order: 0; }
 .seat.top.revealed .seat-cards { order: 1; margin: 4px 0 0; }
 .seat.top.revealed .seat-status { order: 2; }
@@ -757,7 +776,6 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .seat.revealed .seat-cards .card:not(.big) { width: 32px; height: 45px; }
   .seat.revealed .seat-cards .card:not(.big) .cr { font-size: 11px; top: 2px; left: 3px; }
   .seat.revealed .seat-cards .card:not(.big) .cr i { font-size: 9px; }
-  .seat.revealed .seat-cards .card:not(.big) .cs { font-size: 17px; right: 3px; }
 }
 @media (orientation: landscape) and (max-height: 540px) {
   .seat.revealed .seat-cards { order: 1; }
@@ -814,6 +832,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   font-family: Consolas, monospace;
 }
 .pin-input:disabled { opacity: .4; }
+.pin-input.master { width: 230px; }
 .setpin-card { text-align: center; max-width: 400px; }
 .setpin-card .hint { margin: 6px 0 12px; }
 .pin-chip {
@@ -824,6 +843,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
 @media (orientation: landscape) and (max-height: 540px) {
   .pin-lock { font-size: 24px; margin: 0; }
   .pin-input { font-size: 24px; width: 150px; padding: 3px 0 3px 12px; }
+  .pin-input.master { width: 200px; }
   .pin-chip { padding: 3px 10px; font-size: 12px; }
   .pin-chip b { font-size: 15px; }
 }
