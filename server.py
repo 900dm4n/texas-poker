@@ -8,6 +8,7 @@ Text shown to players is produced by the browser (English / Vietnamese), so the 
 sends *keys + data* for log lines and errors; the English text is included as a fallback.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import mimetypes
@@ -621,7 +622,8 @@ class App:
             [_without_times(out), self.log_epoch, self.log_seq], separators=(",", ":")).encode(), digest_size=8).hexdigest()
         if seen and seen == out["version"] and not full:
             return {"same": True}
-        out["log"] = log if full else [e for e in log if e["n"] > log_after]
+        # the browser words every entry itself from k + a, so the English msg stays here
+        out["log"] = [{k: v for k, v in e.items() if k != "msg"} for e in log if full or e["n"] > log_after]
         out["log_mode"] = "full" if full else "append"
         out["log_epoch"] = self.log_epoch
         return out
@@ -746,10 +748,17 @@ class App:
 APP = App()
 
 
+# text types worth compressing; images like PNG / WebP are compressed already
+COMPRESSIBLE = {"application/json", "text/javascript", "text/css", "text/html", "image/svg+xml", "text/plain"}
+GZ_CACHE = {}  # (file path, etag) -> gzip bytes
+
+
 def _without_times(o):
-    """A copy of a state with the countdown / animation times left out (see App.state)."""
+    """A copy of a state with the countdown / animation times left out (see App.state).
+    chip_moves is left out too: a new one always comes with a bet / pot change anyway, and an
+    old one dropping off the list 3 s later shouldn't make every browser update."""
     if isinstance(o, dict):
-        return {k: _without_times(v) for k, v in o.items() if k not in ("ms_left", "ms_elapsed", "ms_ago")}
+        return {k: _without_times(v) for k, v in o.items() if k not in ("ms_left", "ms_elapsed", "ms_ago", "chip_moves")}
     if isinstance(o, list):
         return [_without_times(v) for v in o]
     return o
@@ -759,21 +768,46 @@ class Handler(BaseHTTPRequestHandler):
     # HTTP/1.1 keeps each browser's connection open between polls (no new connection
     # 3 times a second). Every response sends Content-Length, which this needs.
     protocol_version = "HTTP/1.1"
-    timeout = 120  # close connections that stay idle this long
+    timeout = 30  # close connections that stay idle this long (long polls answer within 15 s)
     server_version = "TexasPoker/1.0"
 
     def log_message(self, *args):
         pass  # keep the console clean
 
-    def _send(self, code, body, ctype, cache="no-cache", headers=()):
+    def _send(self, code, body, ctype, cache="no-cache", headers=(), gz_key=None):
+        """Send a response. Text bigger than 1 KB is gzip-compressed for browsers that accept
+        it (all do); a static file's compressed copy is kept (gz_key) so it is made once."""
+        gz = (len(body) > 1024 and ctype.split(";")[0] in COMPRESSIBLE
+              and "gzip" in (self.headers.get("Accept-Encoding") or ""))
+        if gz:
+            packed = GZ_CACHE.get(gz_key) if gz_key else None
+            if packed is None:
+                packed = gzip.compress(body, compresslevel=5)
+                if gz_key:
+                    if len(GZ_CACHE) > 300:
+                        GZ_CACHE.clear()
+                    GZ_CACHE[gz_key] = packed
+            body = packed
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        if ctype.split(";")[0] in COMPRESSIBLE:
+            self.send_header("Vary", "Accept-Encoding")
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
+        self._test_delay()  # the way back
         self.wfile.write(body)
+
+    def _test_delay(self):
+        """Test hook only (like X-Fake-IP): with POKER_TEST_FAKE_IP=1 a request can ask to be
+        slowed down to simulate a slow network - half of X-Test-Delay before the request is
+        handled, half before the reply is sent. Off by default."""
+        if os.environ.get("POKER_TEST_FAKE_IP") == "1" and self.headers.get("X-Test-Delay"):
+            time.sleep(min(2000, int(self.headers["X-Test-Delay"])) / 2000)
 
     def _json(self, obj, code=200, headers=()):
         self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8", headers=headers)
@@ -819,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith((".css", ".html")):
             ctype += "; charset=utf-8"
         with open(path, "rb") as f:
-            self._send(200, f.read(), ctype, cache=cache, headers=[("ETag", etag)])
+            self._send(200, f.read(), ctype, cache=cache, headers=[("ETag", etag)], gz_key=(path, etag))
 
     def _index(self):
         """index.html with versioned asset links, so browsers (iPhone Safari especially)
@@ -834,6 +868,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", cache="no-store")
 
     def do_GET(self):
+        self._test_delay()  # the way there
         url = urlparse(self.path)
         path = url.path
         if not self._allowed():
@@ -885,7 +920,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not out.get("same") or left <= 0:
                         break
                     APP.changed.wait(min(1.0, left))  # also re-checks every second
+            out["now"] = int(time.time() * 1000)  # send time: the browser works out how old this is
             return self._json(out)
+        if path == "/api/time":  # clock sync ping (see syncClock in app.js)
+            return self._json({"now": time.time() * 1000})
         self._send(404, b"Not found", "text/plain")
 
     def _ip(self):
@@ -896,6 +934,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.client_address[0]
 
     def do_POST(self):
+        self._test_delay()
         ip = self._ip()
         if urlparse(self.path).path == "/api/pin":  # right PIN -> access pass in a cookie
             try:

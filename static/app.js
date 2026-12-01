@@ -34,8 +34,9 @@ function changed(key, value) {
   return true;
 }
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  if (signal) opts.signal = signal;
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({ error: 'Server error' }));
   if (!res.ok || data.error) {
@@ -169,6 +170,12 @@ async function init() {
   avatarGrid($('avatar-grid'), joinAvatar, (a) => { joinAvatar = a; });
   buildRanksPanel();
   bindEvents();
+  // the first pings run while the page is still loading (slower, less exact): measure again
+  // once things are quiet - the quickest ping is kept - then once a minute
+  syncClock();
+  setTimeout(syncClock, 3000);
+  setTimeout(syncClock, 10000);
+  setInterval(syncClock, 60000);
   poll();
 }
 
@@ -180,8 +187,71 @@ let locked = false; // set when this device lost access: stop polling
 // until something changes and answers at once, then we ask again straight away. So every
 // screen sees each action within a few ms instead of on its next 350 ms poll.
 let LOG = [], logEpoch = '', stateVersion = '';
+
+// ---- Clock sync: correct timers and animations for the network delay ------------------
+// Every state says when the server sent it (now). To know how long it took to arrive we need
+// the server's clock: like NTP, ping /api/time a few times and keep the quickest round trip -
+// the server's time was read about half-way through it. serverOffset = server clock - ours.
+let serverOffset = null;
+let clockBest = null; // the quickest ping so far: {rtt, offset, at}
+const clockNow = () => performance.timeOrigin + performance.now();
+async function syncClock() {
+  // a measurement older than 5 minutes is replaced (clocks drift a little)
+  if (clockBest && clockNow() - clockBest.at > 300000) clockBest = null;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const t0 = clockNow();
+      const r = await fetch('/api/time', { cache: 'no-store' }).then((x) => x.json());
+      const t1 = clockNow();
+      if (!clockBest || t1 - t0 < clockBest.rtt) clockBest = { rtt: t1 - t0, offset: r.now - (t0 + t1) / 2, at: t1 };
+    } catch (e) { /* try again next time */ }
+  }
+  // only trust a clean measurement; while the page is still loading pings can queue behind
+  // images, so without one try again soon
+  if (clockBest && clockBest.rtt < 300) serverOffset = clockBest.offset;
+  else setTimeout(syncClock, 2000);
+}
+// How long ago (ms) the server sent this state; the times in it are moved on by that much
+// (ms_left counts down, ms_elapsed / ms_ago count up), so every screen runs them in step.
+function ageState(st) {
+  if (serverOffset == null || !st.now) return;
+  const age = Math.max(0, Math.min(1000, clockNow() + serverOffset - st.now));
+  if (PERF) PERF.age = age;
+  (function walk(o) {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    for (const k of Object.keys(o)) {
+      if (k === 'ms_left') o[k] = Math.max(0, o[k] - age);
+      else if (k === 'ms_elapsed' || k === 'ms_ago') o[k] += age;
+      else if (o[k] && typeof o[k] === 'object') walk(o[k]);
+    }
+  })(st);
+}
+
+// Only one poll runs at a time; pollNow() drops the one in flight and asks again at once.
+let pollGen = 0, pollCtl = null, pollTimer = null;
+function pollNow() {
+  pollGen++;
+  if (pollCtl) pollCtl.abort();
+  clearTimeout(pollTimer);
+  poll();
+}
+// A phone that was locked / in the background has usually lost its waiting request (iOS
+// drops it silently) and its clock correction may be stale: catch up the moment it's back.
+function catchUp() {
+  if (document.hidden || locked) return;
+  pollNow();
+  syncClock();
+}
+document.addEventListener('visibilitychange', catchUp);
+window.addEventListener('online', catchUp);
+window.addEventListener('pageshow', (e) => { if (e.persisted) catchUp(); });
+
 async function poll() {
   if (locked) return;
+  const gen = pollGen;
+  const ctl = new AbortController();
+  pollCtl = ctl;
   const waiting = !!(STATE && STATE.you && stateVersion);
   const asked = performance.now();
   let next = 350;
@@ -189,7 +259,9 @@ async function poll() {
     const last = LOG.length ? LOG[LOG.length - 1].n : 0;
     const q = `token=${encodeURIComponent(TOKEN || '')}&la=${last}&le=${encodeURIComponent(logEpoch)}` +
       `&v=${encodeURIComponent(stateVersion)}${waiting ? '&wait=1' : ''}`;
-    const fresh = await api('/api/state?' + q);
+    const fresh = await api('/api/state?' + q, null, ctl.signal);
+    if (gen !== pollGen) return; // replaced by pollNow() meanwhile
+    if (PERF) PERF.got(fresh, performance.now() - asked);
     // ask again at once after a long poll; a quick "same" (server not holding) keeps 350 ms
     if (waiting && !(fresh.same && performance.now() - asked < 200)) next = 0;
     failures = 0;
@@ -204,18 +276,22 @@ async function poll() {
       locked = true;
       return;
     }
+    ageState(STATE);
     stateVersion = STATE.version || '';
     if (STATE.log) {
       LOG = STATE.log_mode === 'append' && STATE.log_epoch === logEpoch ? LOG.concat(STATE.log).slice(-300) : STATE.log;
       logEpoch = STATE.log_epoch || '';
     }
     STATE.log = LOG;
+    const r0 = performance.now();
     render();
+    if (PERF) PERF.rendered(performance.now() - r0);
   } catch (e) {
+    if (gen !== pollGen) return; // aborted by pollNow(): the new poll carries on
     if (++failures === 3) toast(t('conn.lost'));
     next = 1000;
   } finally {
-    setTimeout(poll, next);
+    if (gen === pollGen) pollTimer = setTimeout(poll, next);
   }
 }
 
@@ -646,33 +722,69 @@ function seatConflicts() { // 0 = every gap is big enough; otherwise how badly t
   return score;
 }
 
+// The size chosen at the start of a hand is remembered per table set-up (players, screen),
+// so the next hand usually needs 1-2 checks instead of the full search.
+const seatFitMemo = new Map();
+
 function fitSeats() {
+  if (PERF) return PERF.time('fit', fitSeatsNow);
+  return fitSeatsNow();
+}
+function fitSeatsNow() {
   const g = STATE && STATE.game;
   if (!g || !document.querySelector('#seats .seat') || !$('table-area').offsetParent) return;
   const sg = $('screen-game');
-  const key = JSON.stringify([g.hand_no, g.seats.length, compactMQ.matches, sg.clientWidth, sg.clientHeight, $('table-area').style.bottom]);
-  if (seatFit.key !== key) seatFit = { key, ki: 0, si: 0, mi: 0 };
+  const setup = JSON.stringify([g.seats.length, compactMQ.matches, sg.clientWidth, sg.clientHeight, $('table-area').style.bottom]);
+  const key = g.hand_no + '|' + setup;
   seatFit.obst = obstacleSig();
-  applySeatParams(seatFit.ki, seatFit.si, seatFit.mi);
-  if (seatConflicts() > 0) {
-    // biggest seats first; for each size try more room around my seat, then a wider oval
-    let best = null;
-    search:
-    for (let ki = seatFit.ki; ki < SEAT_K.length; ki++) {
-      for (let mi = 0; mi < ME_SLOTS.length; mi++) {
-        for (let si = 0; si < SEAT_SPREAD.length; si++) {
-          applySeatParams(ki, si, mi);
-          const sc = seatConflicts();
-          if (!best || sc < best.sc - 0.01) best = { ki, si, mi, sc };
-          if (sc === 0) break search;
+  if (seatFit.key !== key) {  // a new hand (or a new screen size)
+    seatFit = { key, ki: 0, si: 0, mi: 0, obst: seatFit.obst };
+    const memo = seatFitMemo.get(setup);
+    if (memo) {
+      // last hand's size - but first one step bigger, so seats can grow back after a
+      // crowded hand; only a layout where nothing touches is used
+      for (const ki of [memo.ki - 1, memo.ki]) {
+        if (ki < 0) continue;
+        applySeatParams(ki, memo.si, memo.mi);
+        if (seatConflicts() === 0) {
+          Object.assign(seatFit, { ki, si: memo.si, mi: memo.mi });
+          seatFitMemo.set(setup, { ki, si: memo.si, mi: memo.mi });
+          placeBets();
+          placePot();
+          return;
         }
       }
     }
-    Object.assign(seatFit, { ki: best.ki, si: best.si, mi: best.mi });
-    applySeatParams(best.ki, best.si, best.mi);
+    applySeatParams(0, 0, 0);
+    if (seatConflicts() > 0) seatSearch();
+    seatFitMemo.set(setup, { ki: seatFit.ki, si: seatFit.si, mi: seatFit.mi });
+    placeBets();
+    placePot();
+    return;
   }
+  // the same hand: only ever shrinks (e.g. cards turned face up at the showdown)
+  applySeatParams(seatFit.ki, seatFit.si, seatFit.mi);
+  if (seatConflicts() > 0) seatSearch();
   placeBets();
   placePot();
+}
+
+function seatSearch() {
+  // biggest seats first; for each size try more room around my seat, then a wider oval
+  let best = null;
+  search:
+  for (let ki = seatFit.ki; ki < SEAT_K.length; ki++) {
+    for (let mi = 0; mi < ME_SLOTS.length; mi++) {
+      for (let si = 0; si < SEAT_SPREAD.length; si++) {
+        applySeatParams(ki, si, mi);
+        const sc = seatConflicts();
+        if (!best || sc < best.sc - 0.01) best = { ki, si, mi, sc };
+        if (sc === 0) break search;
+      }
+    }
+  }
+  Object.assign(seatFit, { ki: best.ki, si: best.si, mi: best.mi });
+  applySeatParams(best.ki, best.si, best.mi);
 }
 
 // Bet chips start a fixed distance in front of their seat (toward the table centre) and slide
@@ -1441,3 +1553,35 @@ if (/[?&]debug=layout/.test(location.search)) {
 }
 
 init();
+
+// ---- Performance readout -----------------------------------------------------------------
+// Open the page with ?debug=perf to see, live on any device: how long updates take to arrive,
+// the clock correction, how long redraws and seat fitting take. Nothing runs without it.
+var PERF = null;
+if (/[?&]debug=perf/.test(location.search)) {
+  const box = document.createElement('div');
+  box.id = 'perf-box';
+  document.body.appendChild(box);
+  const keep = (arr, v) => { arr.push(v); if (arr.length > 60) arr.shift(); };
+  const stats = (arr) => arr.length
+    ? `${arr[arr.length - 1].toFixed(1)} / ${(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)} / ${Math.max(...arr).toFixed(1)}`
+    : '-';
+  PERF = {
+    age: null, waits: [], renders: [], fits: [], same: 0, updates: 0, bytes: 0, since: performance.now(),
+    got(fresh, ms) { if (fresh.same) this.same++; else this.updates++; keep(this.waits, ms); this.bytes += JSON.stringify(fresh).length; },
+    rendered(ms) { keep(this.renders, ms); },
+    time(name, fn) { const t = performance.now(); const r = fn(); keep(this.fits, performance.now() - t); return r; },
+  };
+  setInterval(() => {
+    const min = (performance.now() - PERF.since) / 60000;
+    box.textContent = [
+      'PERF (last / avg / max ms)',
+      `update arrived after: ${PERF.age == null ? '-' : PERF.age.toFixed(0) + ' ms'}`,
+      `clock offset: ${serverOffset == null ? 'measuring' : serverOffset.toFixed(0) + ' ms'}${clockBest ? ` (ping ${clockBest.rtt.toFixed(0)} ms)` : ''}`,
+      `redraw: ${stats(PERF.renders)}`,
+      `seat fit: ${stats(PERF.fits)}`,
+      `updates/min: ${(PERF.updates / Math.max(min, 1 / 60)).toFixed(0)}  same: ${PERF.same}`,
+      `data: ${(PERF.bytes / 1024 / Math.max(min, 1 / 60)).toFixed(1)} KB/min`,
+    ].join('\n');
+  }, 500);
+}
