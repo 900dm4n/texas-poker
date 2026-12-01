@@ -155,11 +155,11 @@ def think_time(difficulty, v, time_left=None, rng=random):
     elif difficulty == "experienced":
         t = {"easy": u(1.2, 3.0), "normal": u(2.5, 5.0), "big": u(5.0, 9.0)}[spot]
         cap = 0.6 * pace
-    else:  # casual
-        if time_left and rng.random() < 0.02:
-            return None                                # "oops, wasn't paying attention"
+    else:  # casual: quick, even when "distracted"
+        if time_left and time_left <= 20 and rng.random() < 0.02:
+            return None                                # "oops, wasn't paying attention" (short clocks only)
         if rng.random() < 0.15:
-            t = u(0.4, 0.85) * pace                    # distracted
+            t = u(4.0, 8.0)                            # distracted
         else:
             t = u(1.0, 3.0) + (u(1.0, 3.0) if spot == "big" else 0)
         cap = clock - 1.0

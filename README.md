@@ -13,7 +13,7 @@ Play with friends, fill empty seats with **bots of three difficulty levels**.
 ### 🃏 Real Texas Hold'em
 - Full rules: rotating **dealer button**, **small / big blinds** (heads-up rule included), four betting rounds — **Pre-flop, Flop, Turn, River** — and the **Showdown**.
 - **Fold, Check, Call, Bet, Raise, All-in**, correct **minimum raises**, **side pots** for all-ins, uncalled bets returned, split pots with odd chips handled.
-- **Turn timer** (Off / 15 / 20 / 30 / 45 s, set by the host): a small white circle beside the active player empties as time runs out; when it's empty the player automatically checks, or folds if facing a bet.
+- **Turn timer** (Off / 15 / 20 / 30 / 45 s, set by the host; real players get **10 extra seconds**, bots don't): a small white circle beside the active player empties as time runs out; when it's empty the player automatically checks, or folds if facing a bet.
 - **2 to 10 players** (the Texas Hold'em limits). Players who run out of chips can only watch; the last player with chips wins.
 - Proper hand evaluation (best 5 of 7 cards) for all 10 hand ranks, from Royal Flush down to High Card, with kickers.
 

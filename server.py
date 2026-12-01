@@ -38,6 +38,7 @@ PASS_MAX_AGE = 12 * 3600  # seconds a browser keeps it (passes also end when the
 PIN_TRIES = 5            # wrong lobby PINs allowed from one device before it must wait
 PIN_LOCK = (30, 300)     # first wait (s), doubling each time up to this maximum
 TURN_TIMES = (0, 15, 20, 30, 45)  # host's choices for seconds per decision (0 = no limit)
+PLAYER_BONUS = 10        # extra seconds per turn for real players (bots get the plain time)
 
 # names/notes are translated in the browser by `key`
 RECOMMENDED = [
@@ -441,7 +442,8 @@ class App:
             self.quit_ids = set()
             self.log("game_started", n=len(seated), chips=st["chips"], sb=st["sb"], bb=st["bb"])
             self.game = poker.Table([(q["id"], q["name"], q["avatar"]) for q in seated],
-                                    st["chips"], st["sb"], st["bb"], self.log, st["turn_time"])
+                                    st["chips"], st["sb"], st["bb"], self.log, st["turn_time"],
+                                    bonus_ids=[q["id"] for q in seated if not q.get("bot")], bonus=PLAYER_BONUS)
             self.game_ids = [q["id"] for q in seated]
             self.game.start_hand()
             return {"ok": True}
@@ -625,10 +627,15 @@ class App:
                      "ms_elapsed": int((now - g.phase["start"]) * 1000),
                      "ms_left": max(0, int((g.phase["until"] - now) * 1000)),
                      "ms_total": int((g.phase["until"] - g.phase["start"]) * 1000)}
+        # recent payments into the pot: each browser animates chips from the player to the pot,
+        # timed from when it happened (ms_ago), so all screens show the same frame at once
+        now = time.time()
+        chip_moves = [{"key": f"{g.uid}-{m['seq']}", "id": m["id"], "n": m["n"],
+                       "ms_ago": int((now - m["t"]) * 1000)} for m in g.chip_moves if now - m["t"] < 3]
         turn = None
         left = g.turn_left()
         if left is not None:  # the current player's clock (drawn as a small draining circle)
-            turn = {"seq": g.turn_seq, "ms_left": int(left * 1000), "ms_total": g.turn_time * 1000}
+            turn = {"seq": g.turn_seq, "ms_left": int(left * 1000), "ms_total": g.turn_limit() * 1000}
         seats = []
         for i, s in enumerate(g.seats):
             p = self.players.get(s.id)
@@ -655,7 +662,7 @@ class App:
             "phase": phase,
             "dealing": bool(phase and phase["name"] == "deal"),
             "turn": turn,
-            "community": g.community, "pot": g.pot(), "seats": seats,
+            "community": g.community, "pot": g.pot(), "seats": seats, "chip_moves": chip_moves,
             "current_id": g.seats[g.current].id if g.current is not None else None,
             "actions": g.legal(viewer) if viewer else None,
             "my_best": my_best,
@@ -760,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/avatars/"):
             return self._file(AVATAR_DIR, path[len("/avatars/"):])
         if path == "/api/config":
-            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES,
+            return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES, "player_bonus": PLAYER_BONUS,
                                "hand_ranks": poker.HAND_RANKS,
                                "bot_levels": [{"key": k, "name": d["name"], "desc": d["desc"]}
                                               for k, d in bots.DIFFICULTIES.items()],

@@ -423,6 +423,58 @@ function placeDeck() {
   deck.className = 'deck pos-right no-room';
 }
 
+// ---- Chips flying to the pot ----------------------------------------------------------
+// Whenever a player pays into the pot (blinds, call, bet, raise, all-in) a few chips jump from
+// that player to the pot in a handful of steps (not a smooth slide). The server says how long
+// ago each payment happened (ms_ago), so every browser runs the same animation on the same
+// clock: a browser that hears about it a little later just starts a few frames in.
+const CHIP_DELAY = 250;  // ms after the payment the chips start moving (covers the poll gap)
+const CHIP_DUR = 700;    // ms the flight takes
+const CHIP_STEPS = 7;    // frames shown along the way
+const chipSeen = new Set();
+
+function playChipMoves(g) {
+  const now = performance.now();
+  for (const m of g.chip_moves || []) {
+    if (chipSeen.has(m.key)) continue;
+    chipSeen.add(m.key);
+    const start = now - m.ms_ago + CHIP_DELAY;
+    if (start + CHIP_DUR > now && !document.hidden) flyChips(m, start - now, g.bb);
+  }
+  if (chipSeen.size > 300) [...chipSeen].slice(0, 200).forEach((k) => chipSeen.delete(k));
+}
+
+function chipTarget() {
+  const pot = $('pot');
+  if (pot.textContent.trim() && pot.offsetParent && !pot.classList.contains('off-table')) return pot;
+  if (!$('top-pot').classList.contains('hidden')) return $('top-pot');
+  return $('community');
+}
+
+function flyChips(m, delay, bb) {
+  const seat = document.querySelector(`#seats .seat[data-id="${CSS.escape(m.id)}"]`);
+  const from = seat && (seat.querySelector('.avatar-wrap') || seat);
+  const to = chipTarget();
+  if (!from || !to || !from.offsetParent) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+  const size = 16 * SCALE;
+  const x0 = a.left + a.width / 2 - size / 2, y0 = a.top + a.height / 2 - size / 2;
+  const dx = b.left + b.width / 2 - size / 2 - x0, dy = b.top + b.height / 2 - size / 2 - y0;
+  const count = m.n >= 10 * bb ? 3 : m.n >= 3 * bb ? 2 : 1; // bigger bets send a bigger stack
+  for (let i = 0; i < count; i++) {
+    const chip = document.createElement('div');
+    chip.className = 'chip-icon fly-chip';
+    Object.assign(chip.style, { left: x0 + 'px', top: y0 - i * 3 * SCALE + 'px', width: size + 'px', height: size + 'px' });
+    document.body.appendChild(chip);
+    const anim = chip.animate([
+      { transform: 'translate(0, 0)', opacity: 1 },
+      { transform: `translate(${dx}px, ${dy + i * 3 * SCALE}px)`, opacity: 1, offset: 0.8 },
+      { transform: `translate(${dx}px, ${dy + i * 3 * SCALE}px)`, opacity: 0 },
+    ], { duration: CHIP_DUR, delay: delay + i * 60, easing: `steps(${CHIP_STEPS}, jump-none)`, fill: 'both' });
+    anim.onfinish = anim.oncancel = () => chip.remove();
+  }
+}
+
 function placePot() {
   placeDeck(); // the pot then avoids the deck as well
   const pot = $('pot'), topPot = $('top-pot');
@@ -797,6 +849,7 @@ function renderSettings(L, canManage) {
       `<option value="${n}">${esc(n ? t('set.turn_sec', { n }) : t('set.turn_off'))}</option>`).join('');
     turnSel.value = String(st.turn_time);
     turnSel.disabled = !canManage;
+    $('turn-hint').textContent = t('set.turn_hint', { bonus: CONFIG.player_bonus ?? 10 });
     $('settings-note').textContent = canManage ? t('set.note_host') : t('set.note_guest');
     updateDepthNote();
     $('reco-list').innerHTML = CONFIG.recommended.map((r, i) => {
@@ -905,6 +958,7 @@ function renderGame() {
   placePot();
   renderLog();
   renderRanksHighlight(g.my_best);
+  playChipMoves(g);
   if (seatFit.key && $('table-area').offsetParent && obstacleSig() !== seatFit.obst) fitSeats();
   renderResult(g, showdown);
   renderGameOver(g, you);

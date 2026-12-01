@@ -238,10 +238,17 @@ class Table:
     REVEAL_TIME = 2.5                    # flip animation (0.5 s) + 2 s to look at everyone's cards
     SETTLE = 0.2                         # small pause after the last card lands
 
-    def __init__(self, players, chips, sb, bb, log, turn_time=0):
+    def __init__(self, players, chips, sb, bb, log, turn_time=0, bonus_ids=(), bonus=0):
         """players: list of (id, name, avatar) in seating order. log: callable(key, **args).
-        turn_time: seconds each player has to act (0 = no limit)."""
+        turn_time: seconds each player has to act (0 = no limit).
+        bonus_ids / bonus: these players (the humans) get `bonus` extra seconds per turn."""
         self.turn_time = turn_time
+        self.bonus_ids, self.bonus = set(bonus_ids), bonus
+        # Every payment into the pot (blinds, calls, bets, raises, all-ins), with the time it
+        # happened, so every browser can play the "chips fly to the pot" animation in sync.
+        self.uid = "%08x" % random.getrandbits(32)
+        self.chip_seq = 0
+        self.chip_moves = []
         self.turn_start = 0.0  # when the current player's turn began
         self.turn_seq = 0      # counts turns, so clients can tell one turn from the next
         self.phase = None      # {"name": banner|deal|reveal, "stage", "kind", "start", "until", "id"}
@@ -274,11 +281,19 @@ class Table:
             self.turn_start = time.time()
             self.turn_seq += 1
 
+    def turn_limit(self):
+        """Seconds the current player has for this turn (0 = no clock)."""
+        if self._current is None or not self.turn_time:
+            return 0
+        extra = self.bonus if self.seats[self._current].id in self.bonus_ids else 0
+        return self.turn_time + extra
+
     def turn_left(self, now=None):
         """Seconds left for the current player, or None when there is no turn clock."""
-        if self._current is None or not self.turn_time:
+        limit = self.turn_limit()
+        if not limit:
             return None
-        return max(0.0, self.turn_start + self.turn_time - (now or time.time()))
+        return max(0.0, self.turn_start + limit - (now or time.time()))
 
     # ---- helpers
     def seat_of(self, pid):
@@ -315,6 +330,10 @@ class Table:
         s.total += amount
         if s.chips == 0:
             s.all_in = True
+        if amount:
+            self.chip_seq += 1
+            self.chip_moves.append({"seq": self.chip_seq, "id": s.id, "n": amount, "t": time.time()})
+            del self.chip_moves[:-30]
         return amount
 
     # ---- hand flow
