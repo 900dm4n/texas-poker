@@ -102,6 +102,7 @@ ERR_EN = {
     "pin_format": "The PIN code must be exactly 4 digits",
     "master_wrong": "Wrong Master Code ({left} tries left)",
     "master_format": "The Master Code must be exactly 6 digits",
+    "host_exists": "This lobby already has a host",
     "game_running": "A game is already running",
     "need_players": "Need at least {min} players to start",
     "no_game": "No game is running",
@@ -268,17 +269,26 @@ class App:
             self.passes[pass_] = ip
             return {"pass": pass_}
 
+    def _host_active(self):
+        """Is there a host who is still connected? (Then nobody else may use the Master Code.)"""
+        host = self.players.get(self.host_id)
+        return bool(host) and self._online(host)
+
     def master_code(self, data, ip):
-        """A player in the lobby enters the Master Code and becomes the host."""
+        """A player enters the Master Code and becomes the host - only while the lobby has
+        no host (or the host has lost connection)."""
         with self.lock:
             p = self._player(data.get("token"))
+            if self.host_id == p["id"]:
+                return {"ok": True}
+            if self._host_active():
+                raise ApiError("host_exists")
             code = str(data.get("code", "")).strip()
             if len(code) != 6 or not code.isdigit() or not code.isascii():
                 raise ApiError("master_format")
             self._check_code(self.master_fails, ip, code, self.master, "master_wrong")
-            if self.host_id != p["id"]:
-                self.host_id = p["id"]
-                self.log("master_host", name=p["name"])
+            self.host_id = p["id"]
+            self.log("master_host", name=p["name"])
             return {"ok": True}
 
     def set_pin(self, data, ip):
@@ -595,7 +605,8 @@ class App:
                 "phase": "game" if self.game and not in_lobby else "lobby",
                 "game_running": self.game is not None,
                 "lobby": {"players": players, "max": MAX_PLAYERS, "min": MIN_PLAYERS,
-                          "settings": self.settings, "host_id": self.host_id, "pin": self.pin},
+                          "settings": self.settings, "host_id": self.host_id, "pin": self.pin,
+                          "host_active": self._host_active()},
                 "match": self._match_view() if self.game else None,
                 "log": self.log_entries[-300:],
                 "game": self._game_view(me["id"] if me else None) if self.game and not in_lobby else None,
@@ -883,7 +894,8 @@ def main():
     print(line)
     print(f"  Avatars folder: {AVATAR_DIR}")
     print(line)
-    pin_c, master_c, off = ("\033[1;30;43m", "\033[1;97;45m", "\033[0m") if enable_colors() else ("", "", "")
+    # bold bright yellow PIN, bold bright green Master Code
+    pin_c, master_c, off = ("\033[1;93m", "\033[1;92m", "\033[0m") if enable_colors() else ("", "", "")
     print(f"  LOBBY PIN CODE:  {pin_c}  {APP.pin}  {off}    give this to the players - they enter it to join")
     print(f"  MASTER CODE:     {master_c} {APP.master} {off}    keep it secret - enter it in the lobby to become the HOST")
     print("  (new codes are made every time the server starts)")

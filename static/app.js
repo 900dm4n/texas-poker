@@ -730,12 +730,15 @@ function renderLobby() {
 
   // lobby PIN: everyone in the lobby sees it; the host can change it. Everyone else gets
   // "Enter Master Code" (the code in the server window makes you the host).
-  if (changed('lobbyPin', [L.pin, canManage])) {
+  if (changed('lobbyPin', [L.pin, canManage, L.host_active])) {
     $('lobby-pin').classList.toggle('hidden', !L.pin);
     $('lobby-pin').innerHTML = L.pin ? `🔒 ${esc(t('lobby.pin'))} <b>${esc(L.pin)}</b>` : '';
     $('change-pin-btn').classList.toggle('hidden', !canManage || !L.pin);
+    // while the lobby has a (connected) host, nobody else can use the Master Code
     $('master-btn').classList.toggle('hidden', canManage);
-    if (canManage) $('master-modal').classList.add('hidden');
+    $('master-btn').disabled = L.host_active;
+    $('master-btn').title = L.host_active ? t('master.has_host') : '';
+    if (canManage || L.host_active) $('master-modal').classList.add('hidden');
   }
 
   // host buttons
@@ -1341,7 +1344,8 @@ setInterval(drawNextHandBar, 250);
 function renderGameOver(g, you) {
   const panel = $('gameover-panel');
   const over = g.stage === 'game_over';
-  if (!changed('gameover', [over, g.champion, you.can_manage])) return;
+  const hostActive = STATE.lobby.host_active;
+  if (!changed('gameover', [over, g.champion, you.can_manage, hostActive])) return;
   panel.classList.toggle('hidden', !over);
   if (!over) return;
   const champ = g.seats.find((s) => s.id === g.champion);
@@ -1350,11 +1354,11 @@ function renderGameOver(g, you) {
       <div class="go-title">${esc(t('over.title'))}</div>
       ${champ ? `<img src="${avatarUrl(champ.avatar)}" alt=""><div class="go-name">${esc(champ.name)}</div><div>${t('over.wins', { chips: fmt(champ.chips) })}</div>` : ''}
       ${you.can_manage ? `<button class="btn primary big" id="go-lobby">${esc(t('over.back'))}</button>`
-        : `<div class="hint">${esc(t('over.wait'))}</div><button class="btn small" id="go-master">${esc(t('lobby.master'))}</button>`}
+        : `<div class="hint">${esc(t('over.wait'))}</div>${hostActive ? '' : `<button class="btn small" id="go-master">${esc(t('lobby.master'))}</button>`}`}
     </div>`;
   if (you.can_manage) $('go-lobby').addEventListener('click', () => api('/api/end', { token: TOKEN }).catch(toastErr));
   // no host (e.g. the host left during the game): anyone with the Master Code can take over
-  else $('go-master').addEventListener('click', () => openCodeModal('master'));
+  else if (!hostActive) $('go-master').addEventListener('click', () => openCodeModal('master'));
 }
 
 // ---- Layout check ----------------------------------------------------------------
