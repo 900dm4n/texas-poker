@@ -143,6 +143,7 @@ const closeHowto = () => $('howto-modal').classList.add('hidden');
 // ------------------------------------------------------------------ language
 function applyLanguage(lang) {
   if (lang) setLang(lang);
+  document.documentElement.lang = LANG; // also on first load (CSS uses it, e.g. upright Chinese labels)
   applyStaticI18n();
   if (!$('howto-modal').classList.contains('hidden')) renderHowto();
   document.querySelectorAll('.lang-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === LANG));

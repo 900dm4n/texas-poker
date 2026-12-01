@@ -1,6 +1,6 @@
 'use strict';
 /* =========================================================================
-   Translations (English / Tiếng Việt)
+   Translations (English / Tiếng Việt / 中文)
 
    Vietnamese poker terms follow what Vietnamese players and rule guides use:
      hands  : Thùng phá sảnh Rồng (royal flush), Thùng phá sảnh (straight flush),
@@ -10,6 +10,12 @@
      blinds : Mù nhỏ / Mù lớn      cards: Át, Già (K), Đầm (Q), Bồi (J)
    Words Vietnamese players normally keep in English stay English:
      Pot, Pre-flop, Flop, Turn, River, kicker, chip, bot, Sit & Go, BB
+
+   Chinese (Simplified, Mandarin) uses the usual mainland poker terms:
+     hands  : 皇家同花顺, 同花顺, 四条, 葫芦, 同花, 顺子, 三条, 两对, 一对, 高牌
+     actions: 弃牌 (fold), 过牌 (check), 跟注 (call), 下注 (bet), 加注 (raise), 全下 (all-in)
+     streets: 翻牌前, 翻牌, 转牌, 河牌, 摊牌     pot: 底池 / 主池 / 边池     kicker: 踢脚
+     cards  : A, K, Q, J and numbers, as Chinese players write them
    ========================================================================= */
 
 const I18N = {
@@ -516,6 +522,266 @@ const I18N = {
     'err.min_raise': 'Mức tố tối thiểu là lên {amount}',
     'err.unknown_action': 'Hành động không hợp lệ',
   },
+
+  zh: {
+    'lang.name': '中文',
+    'lang.label': '语言',
+    // join
+    'join.sub': '局域网扑克，2 – 10 名玩家',
+    'join.name': '你的名字',
+    'join.name_ph': '例如：王牌猎手',
+    'join.avatar': '选择头像',
+    'join.btn': '进入大厅',
+    'join.need_name': '请输入你的名字。',
+    'join.no_avatars': '"avatars" 文件夹里没有图片。',
+    // lobby
+    'lobby.title': '大厅',
+    'lobby.edit_profile': '编辑资料',
+    'lobby.pin': '大厅 PIN', 'lobby.change_pin': '修改 PIN 码', 'lobby.master': '输入主控码',
+    'setpin.title': '修改大厅 PIN 码',
+    'setpin.text': '其他设备上的玩家必须先输入这个 4 位数字码才能加入。已在大厅的玩家不受影响。',
+    'setpin.save': '保存 PIN',
+    'setpin.done': '大厅 PIN 已改为 {pin}',
+    'master.title': '输入主控码',
+    'master.text': '6 位数主控码显示在服务器窗口中。输入正确即可成为房主。',
+    'master.ok': '成为房主', 'master.done': '你现在是房主了',
+    'master.has_host': '这个大厅已经有房主了',
+    'err.host_exists': '这个大厅已经有房主了',
+    'set.no_host': '还没有房主 - 输入主控码即可成为房主。',
+    'lobby.leave': '离开',
+    'lobby.players': '玩家',
+    'lobby.players_hint': '德州扑克可供 2 至 10 名玩家进行。',
+    'lobby.you': '（你）',
+    'lobby.host': '房主',
+    'lobby.ready': '已就绪',
+    'lobby.offline': '离线',
+    'lobby.server_pc': '（服务器电脑）',
+    'lobby.open_seat': '空座位',
+    'lobby.add_bot': '+ 添加机器人',
+    'lobby.bot_level': '机器人等级：',
+    'lobby.cancel': '取消',
+    'lobby.remove_bot': '移除机器人',
+    'lobby.kick': '踢出玩家',
+    'lobby.kick_confirm': '要把 {name} 踢出大厅吗？',
+    'lobby.bot_ip': '机器人 - {level}',
+    'lobby.in_match': '对局中',
+    'lobby.quit_tag': '已退出',
+    'host.transfer': '转让房主',
+    'host.pick_hint': '选择一名玩家成为房主：',
+    'host.set': '设为房主',
+    'host.not_eligible': '不能选择机器人或离线玩家',
+    'host.no_one': '没有可选的玩家 - 只能选择在线的真人玩家。',
+    // settings
+    'set.title': '游戏设置',
+    'set.chips': '初始筹码',
+    'set.chips_same': '（所有玩家相同）',
+    'set.sb': '小盲注',
+    'set.bb': '大盲注',
+    'set.turn': '每回合时间', 'set.turn_off': '关闭（不限时）', 'set.turn_sec': '{n} 秒',
+    'set.turn_hint': '真人玩家额外多 {bonus} 秒（机器人没有）。时间用完时，能过牌就自动过牌，否则自动弃牌。',
+    'set.depth': '每名玩家初始 {chips} 筹码 = {bbs} 个大盲注。',
+    'set.note_host': '修改会立即对所有人生效。',
+    'set.note_guest': '只有房主可以修改设置。',
+    'set.reco_title': '热门锦标赛筹码',
+    'set.reco_blinds': '盲注 {sb}/{bb} · {bbs} BB',
+    'set.reco_click': '点击即可使用。',
+    'set.start': '开始',
+    'set.wait_host': '等待房主（{name}）点击开始…',
+    'set.need': '至少需要 {min} 名玩家才能开始。',
+    'set.ready': '{n} 名玩家已就绪 - 点击开始发牌！',
+    // match in progress (players waiting in the lobby)
+    'match.title': '对局进行中',
+    'match.hand': '第 {n} 手',
+    'match.you_quit': '你已退出本局。等所有人回到大厅后即可再玩。',
+    'match.watching': '一局正在进行中。你将参加下一局。',
+    'match.playing': '对局中',
+    'match.out': '筹码输光',
+    'match.quit': '已退出',
+    'match.return_all': '全员返回大厅',
+    // game top bar
+    'game.quit': '退出游戏',
+    'game.quit_confirm': '退出本局吗？你将在大厅等待，直到本局结束、所有人返回。',
+    'game.return_all': '全员返回大厅',
+    'game.return_confirm': '为所有人结束本局并返回大厅吗？',
+    'game.hand': '第 {n} 手',
+    'game.blinds': '盲注 {sb} / {bb}',
+    'game.you_chips': '你：<b>{chips}</b> 筹码',
+    'game.you_out': '你已出局 - 观战中',
+    'game.spectating': '观战中',
+    'game.best': '最佳：',
+    'stage.preflop': '翻牌前', 'stage.flop': '翻牌', 'stage.turn': '转牌', 'stage.river': '河牌',
+    'stage.showdown': '摊牌', 'stage.hand_over': '本手结束', 'stage.game_over': '游戏结束',
+    'stage.starting': '即将开始',
+    'deck.label': '荷官',
+    'table.dealing': '发牌中…',
+    // stage banners
+    'banner.preflop': '翻牌前', 'banner.preflop_sub': '第 {n} 手 · 每人 2 张底牌',
+    'banner.flop': '翻牌', 'banner.flop_sub': '前 3 张公共牌',
+    'banner.turn': '转牌', 'banner.turn_sub': '第 4 张公共牌',
+    'banner.river': '河牌', 'banner.river_sub': '第 5 张，也是最后一张公共牌',
+    'banner.showdown': '摊牌', 'banner.showdown_sub': '玩家亮出手牌',
+    'table.your_turn': '轮到你了！',
+    'table.waiting': '等待 {name}…',
+    'table.fold_win': '{name} 赢得 {amount} - 其他人都弃牌了',
+    'table.showdown': '摊牌！',
+    'table.next_in': ' — {n} 秒后开始下一手',
+    // seats
+    'seat.offline': '离线',
+    'seat.out': '出局',
+    'seat.winner': '赢家',
+    'seat.quit': '已退出',
+    'act.fold': '弃牌', 'act.check': '过牌', 'act.call': '跟注 {n}', 'act.bet': '下注 {n}',
+    'act.raise': '加注 {n}', 'act.allin': '全下 {n}', 'act.sb': '小盲 {n}', 'act.bb': '大盲 {n}', 'act.quit': '已退出',
+    // action bar
+    'bar.best': '你的最佳牌型',
+    'bar.your_turn': '轮到你',
+    'bar.to_call': '— 需跟注 {n}',
+    'bar.fold': '弃牌', 'bar.check': '过牌', 'bar.call': '跟注 {n}', 'bar.call_allin': '全下跟注 {n}',
+    'bar.bet': '下注 {n}', 'bar.raise_to': '加注到 {n}', 'bar.allin': '全下 {n}',
+    'bar.min': '最小', 'bar.half': '½ 底池', 'bar.3q': '¾ 底池', 'bar.pot': '底池',
+    'bar.joined_mid': '你在游戏中途加入 - 正在观战。下一局会给你发牌。',
+    'bar.busted': '你的筹码已输光 - 现在只能观战。',
+    'bar.folded': '你这手已弃牌。',
+    'bar.all_in': '你已全下。',
+    'pot.label': '底池',
+    // panels
+    'log.title': '行动记录',
+    'log.expand': '展开 ▲（{n}）',
+    'log.collapse': '收起 ▼',
+    'log.empty': '还没有任何行动。',
+    'ranks.title': '牌型大小',
+    'ranks.order': '大 → 小',
+    'ranks.you': '  ◀ 你',
+    // showdown
+    'res.title': '第 {n} 手 — 摊牌',
+    'res.hide': '隐藏 ✕',
+    'res.board': '公共',
+    'res.hole': '底牌',
+    'res.best5': '最佳',
+    'res.value': '牌面点数：{n}',
+    'res.note': '先比牌型大小（见牌型列表），再比组成牌型的牌点，最后比踢脚。',
+    'res.next': '{n} 秒后开始下一手',
+    'res.final': '最后一手！{n} 秒后公布冠军',
+    'pot.main': '主池', 'pot.side': '边池 {n}',
+    'pot.main_l': '主池', 'pot.side_l': '边池 {n}',
+    'why.fold': '其他人都弃牌了',
+    'why.only': '{name} 是这个底池里唯一的玩家',
+    'why.split': '平分底池 - 同样的{rank}',
+    'why.split_prefix': '平分',
+    'why.beats': '{win} 大于 {lose}',
+    'why.kicker': '双方都是{rank} - 凭{label}获胜：{a} 对 {b}',
+    'why.identical': '牌完全相同',
+    'label.higher straight': '更大的顺子', 'label.higher pair': '更大的对子', 'label.kicker': '踢脚',
+    'label.higher top pair': '更大的高对', 'label.higher second pair': '更大的第二对',
+    'label.higher three of a kind': '更大的三条', 'label.higher four of a kind': '更大的四条',
+    'label.higher card': '更大的单牌',
+    // game over
+    'over.title': '🏆 游戏结束 🏆',
+    'over.wins': '以 <b>{chips}</b> 筹码获胜！',
+    'over.back': '返回大厅',
+    'over.wait': '等待房主返回大厅…',
+    // modals / misc
+    'profile.title': '编辑资料',
+    'profile.name': '名字',
+    'profile.avatar': '头像',
+    'profile.save': '保存',
+    'kicked.title': '你已被踢出',
+    'kicked.text': '房主把你移出了大厅。',
+    'ok': '好的',
+    'rotate.title': '请把手机横过来',
+    'rotate.text': '扑克牌桌需要横屏显示。',
+    'rotate.btn': '全屏横屏',
+    'conn.lost': '与服务器的连接已断开 - 正在重试…',
+    'conn.none': '无法连接到扑克服务器。',
+    // hands
+    'hand.royal_flush': '皇家同花顺', 'hand.straight_flush': '同花顺', 'hand.four_kind': '四条',
+    'hand.full_house': '葫芦', 'hand.flush': '同花', 'hand.straight': '顺子',
+    'hand.three_kind': '三条', 'hand.two_pair': '两对', 'hand.pair': '一对', 'hand.high_card': '高牌',
+    'handdesc.royal_flush': '同花色的 A、K、Q、J、10', 'handdesc.straight_flush': '同花色的五张连牌',
+    'handdesc.four_kind': '四张相同点数的牌', 'handdesc.full_house': '三条加一对',
+    'handdesc.flush': '五张同花色的牌', 'handdesc.straight': '五张连牌，花色不限',
+    'handdesc.three_kind': '三张相同点数的牌', 'handdesc.two_pair': '两个不同的对子',
+    'handdesc.pair': '两张相同点数的牌', 'handdesc.high_card': '什么都没有 - 比最大的单牌',
+    // bots
+    'bot.casual': '休闲', 'bot.experienced': '老练', 'bot.veteran': '高手',
+    'botdesc.casual': '松散被动 - 经常跟注，很少诈唬',
+    'botdesc.experienced': '稳健、紧凶，按赔率打牌',
+    'botdesc.veteran': '狡猾的职业玩家 - 讲究位置、设陷阱、诈唬、读牌',
+    // tournament presets
+    'reco.wsop': 'WSOP 主赛事', 'reconote.wsop': '世界扑克系列赛的旗舰赛事',
+    'reco.deep': '深筹码现场赛', 'reconote.deep': '大型系列赛的边赛',
+    'reco.live': '标准现场锦标赛', 'reconote.live': '赌场每日 / 每周赛',
+    'reco.mtt': '线上锦标赛（MTT）', 'reconote.mtt': '常见的线上初始筹码',
+    'reco.home': '家庭局', 'reconote.home': '经典家庭局筹码',
+    'reco.sng': '坐满即玩（Sit & Go）', 'reconote.sng': '单桌锦标赛',
+    'reco.turbo': '快速 / 超快速', 'reconote.turbo': '节奏快，筹码浅',
+    // log
+    'log.hand_start': '--- 第 {n} 手 --- 庄家：{dealer}',
+    'log.post_sb': '{name} 下小盲注 {amount}{allin}',
+    'log.post_bb': '{name} 下大盲注 {amount}{allin}',
+    'log.street': '{stage}：{cards}',
+    'log.fold': '{name} 弃牌', 'log.check': '{name} 过牌',
+    'log.call': '{name} 跟注 {amount}{allin}',
+    'log.bet': '{name} 下注 {amount}{allin}',
+    'log.raise': '{name} 加注 {by}，到 {to}{allin}',
+    'log.allin_suffix': '，全下',
+    'log.uncalled': '未被跟注的 {amount} 退还给 {name}',
+    'log.win_fold': '{name} 赢得 {amount}（其他人都弃牌了）',
+    'log.shows': '{name} 亮牌 {cards} - {hand}',
+    'log.win_pot': '{names} 赢得{pot} {amount} - {hand}',
+    'log.win_pot_split': '{names} 平分{pot} {amount} - {hand}',
+    'log.busted': '{name} 筹码输光，现在观战',
+    'log.champion': '*** {name} 以 {chips} 筹码赢得比赛！***',
+    'log.joined': '{name} 加入了大厅', 'log.left': '{name} 离开了大厅',
+    'log.now_host': '{name} 现在是房主', 'log.host_transfer': '{by} 把房主转让给了 {name}',
+    'log.bot_added': '{by} 添加了 {name}（{level}机器人）', 'log.bot_removed': '{name}（机器人）已被移除',
+    'log.kicked': '{name} 被踢出了大厅',
+    'log.settings': '初始筹码设为 {chips}（盲注 {sb}/{bb}）',
+    'log.game_started': '游戏开始：{n} 名玩家，每人 {chips} 筹码，盲注 {sb}/{bb}',
+    'log.auto_act': '{name} 已断线 - 自动{action}',
+    'log.timeout': '{name} 超时 - 自动{action}',
+    'log.turn_time': '回合计时设为 {sec} 秒', 'log.turn_time_off': '回合计时已关闭',
+    'log.pin_changed': '{name} 修改了大厅 PIN 码',
+    'log.master_host': '{name} 输入了主控码，现在是房主',
+    'log.auto_check': '过牌', 'log.auto_fold': '弃牌',
+    'log.ended': '所有人已返回大厅',
+    'log.quit': '{name} 退出了游戏',
+    'log.all_quit': '所有玩家都退出了 - 返回大厅',
+    'and': '、',
+    // errors
+    'err.not_joined': '你不在大厅里 - 请重新加入',
+    'err.enter_name': '请输入名字',
+    'err.lobby_full': '大厅已满（德州扑克最多 {max} 名玩家）',
+    'err.only_manager': '只有房主可以这样做',
+    'err.lobby_only': '只能在大厅里这样做',
+    'err.unknown_level': '未知的机器人难度',
+    'err.player_gone': '该玩家已不在大厅里',
+    'err.cant_remove_self': '你不能移除自己 - 请使用“离开”',
+    'err.whole_numbers': '筹码和盲注必须是整数',
+    'err.chips_range': '初始筹码必须在 100 到 100,000,000 之间',
+    'err.blinds_invalid': '盲注必须为正数，且小盲注不能大于大盲注',
+    'err.bb_too_big': '大盲注最多为初始筹码的一半',
+    'err.turn_time_invalid': '回合时间必须是关闭、15、20、30 或 45 秒',
+    'err.pin_required': '请先输入大厅 PIN 码',
+    'err.pin_wrong': 'PIN 码错误（还剩 {left} 次机会）',
+    'err.pin_locked': '错误次数太多 - 请等待 {sec} 秒',
+    'err.pin_format': 'PIN 码必须正好是 4 位数字',
+    'err.master_wrong': '主控码错误（还剩 {left} 次机会）',
+    'err.master_format': '主控码必须正好是 6 位数字',
+    'err.game_running': '已有一局正在进行',
+    'err.need_players': '至少需要 {min} 名玩家才能开始',
+    'err.no_game': '没有正在进行的游戏',
+    'err.bad_amount': '金额无效',
+    'err.bad_host_target': '只能把在线的真人玩家设为房主',
+    'err.bad_request': '请求无效',
+    'err.not_turn': '还没轮到你',
+    'err.cant_check': '不能过牌 - 需跟注 {amount}',
+    'err.nothing_to_call': '无需跟注 - 请过牌',
+    'err.cant_raise': '现在不能加注 - 只能跟注或弃牌',
+    'err.raise_above': '加注必须高于 {amount}',
+    'err.min_raise': '最少加注到 {amount}',
+    'err.unknown_action': '未知操作',
+  },
 };
 
 // "How To Play" window. Each section: [title, [paragraphs / bullet points]].
@@ -606,6 +872,48 @@ const HOWTO = {
       ]],
     ],
   },
+  zh: {
+    btn: '玩法说明', title: '德州扑克玩法', ok: '明白了！',
+    sections: [
+      ['🎯 目标', [
+        '从其他玩家手中赢取筹码。筹码输光的玩家只能观战 - <b>最后一个还有筹码的玩家赢得</b>整场比赛。',
+        '每名玩家拿到 <b>2 张自己的牌</b>（底牌）。牌桌中间最多会放 <b>5 张公共牌</b>。你的牌型是用 2 张底牌 + 5 张公共牌组成的<b>最大的 5 张牌</b>。',
+      ]],
+      ['🔘 庄家与盲注', [
+        '<b>D</b> 按钮标记庄家，每手牌后按顺时针方向移动一个座位。',
+        '发牌前，庄家左边的两名玩家必须下强制注：<b>小盲注（SB）</b>和<b>大盲注（BB）</b>。只剩 2 名玩家时，由庄家下小盲注。',
+        '荷官从庄家左边的玩家开始，按顺时针方向一次发一张，直到每人都有 2 张牌。',
+      ]],
+      ['🃏 一手牌的流程', [
+        '<b>翻牌前</b> - 每人 2 张牌；第一轮下注（从大盲注左边的玩家开始）。',
+        '<b>翻牌</b> - 桌上翻开 3 张公共牌；一轮下注。',
+        '<b>转牌</b> - 第 4 张公共牌；一轮下注。',
+        '<b>河牌</b> - 第 5 张，也是最后一张公共牌；最后一轮下注。',
+        '<b>摊牌</b> - 还在牌局中的玩家亮牌，牌型最大的赢得底池。',
+        '如果其他人都弃牌，最后剩下的玩家无需亮牌，直接赢得底池。',
+      ]],
+      ['💬 你的操作', [
+        '<b>弃牌</b> - 放弃手牌，退出这一手。',
+        '<b>过牌</b> - 不下注，直接让给下一位（只有本轮还没人下注时才可以）。',
+        '<b>跟注</b> - 投入与当前下注相同的筹码。',
+        '<b>下注</b> - 本轮还没人下注时投入筹码。',
+        '<b>加注</b> - 提高当前下注（至少要加上一次加注的幅度）。',
+        '<b>全下</b> - 投入你所有的筹码。如果别人下注超过你的筹码，多出的部分会形成你无法赢取的<b>边池</b>。',
+        '<b>回合计时</b> - 当前行动玩家旁边的小白圈会随着时间流逝而减少。白圈用完时，能过牌就自动<b>过牌</b>，否则自动<b>弃牌</b>。',
+      ]],
+      ['🏆 牌型大小（大 → 小）', 'RANKINGS'],
+      ['⚖️ 谁赢？', [
+        '牌型大的总是赢（例如同花大于顺子）。',
+        '牌型相同：先比组成牌型的牌（一对 K 大于一对 Q），再比剩下的牌 - 也就是<b>踢脚</b>。',
+        '5 张牌完全相同：<b>平分底池</b>。花色不分大小。',
+      ]],
+      ['💡 本牌桌小提示', [
+        '你的最佳牌型显示在牌桌下方，并在牌型列表（右下角）中<b>高亮</b>。金色边框的牌组成牌型，蓝色边框的牌是踢脚。',
+        '行动记录（左下角）记录每一步操作 - 点击<b>展开</b>查看全部。',
+        '摊牌时会弹出窗口比较每一手牌，并解释赢家为什么获胜。',
+      ]],
+    ],
+  },
 };
 
 // Card value names, used to describe hands ("Pair of Kings" / "Đôi Già")
@@ -614,6 +922,8 @@ const CARD_WORDS = {
         11: 'Jack', 12: 'Queen', 13: 'King', 14: 'Ace' },
   vi: { 2: 'Hai', 3: 'Ba', 4: 'Bốn', 5: 'Năm', 6: 'Sáu', 7: 'Bảy', 8: 'Tám', 9: 'Chín', 10: 'Mười',
         11: 'Bồi', 12: 'Đầm', 13: 'Già', 14: 'Át' },
+  zh: { 2: '2', 3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10',
+        11: 'J', 12: 'Q', 13: 'K', 14: 'A' },
 };
 const CARD_SHORT = (v) => (v <= 10 ? String(v) : 'JQKA'[v - 11]);
 
@@ -654,7 +964,7 @@ const cardText = (c) => (c[0] === 'T' ? '10' : c[0]) + _suit[c[1]];
 
 function cardWord(v) { return CARD_WORDS[LANG][v] || CARD_WORDS.en[v]; }
 function cardPlural(v) {
-  if (LANG === 'vi') return cardWord(v);
+  if (LANG !== 'en') return cardWord(v);
   const w = CARD_WORDS.en[v];
   return w === 'Six' ? 'Sixes' : w + 's';
 }
@@ -666,6 +976,7 @@ function describeHand(h) {
   const kick = h.kick || [];
   const hi = tb[0], two = tb[1];
   const vi = LANG === 'vi';
+  if (LANG === 'zh') return describeHandZh(h.key, hi, two, kick);
   let s;
   switch (h.key) {
     case 'royal_flush': s = t('hand.royal_flush'); break;
@@ -680,6 +991,25 @@ function describeHand(h) {
     default: s = vi ? `Mậu thầu, lá cao nhất ${cardWord(hi)}` : `High Card, ${cardWord(hi)}`;
   }
   if (kick.length) s += ` (kicker ${kick.map(CARD_SHORT).join(', ')})`;
+  return s;
+}
+
+function describeHandZh(key, hi, two, kick) {
+  const w = cardWord;
+  let s;
+  switch (key) {
+    case 'royal_flush': s = t('hand.royal_flush'); break;
+    case 'straight_flush': s = `同花顺，${w(hi)} 高`; break;
+    case 'four_kind': s = `四条${w(hi)}`; break;
+    case 'full_house': s = `葫芦：三条${w(hi)}带一对${w(two)}`; break;
+    case 'flush': s = `同花，${w(hi)} 高`; break;
+    case 'straight': s = `顺子，${w(hi)} 高`; break;
+    case 'three_kind': s = `三条${w(hi)}`; break;
+    case 'two_pair': s = `两对：一对${w(hi)}和一对${w(two)}`; break;
+    case 'pair': s = `一对${w(hi)}`; break;
+    default: s = `高牌 ${w(hi)}`;
+  }
+  if (kick.length) s += `（踢脚 ${kick.map(CARD_SHORT).join(', ')}）`;
   return s;
 }
 
@@ -750,4 +1080,13 @@ const FLAGS = {
         .map(([x, y]) => `<circle cx="${x + 0.6}" cy="${y}" r="0.55" fill="#fff"/>`).join('') + '</svg>',
   vi: '<svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#da251d"/>' +
       '<polygon fill="#ffff00" points="15,4 16.18,7.64 20,7.64 16.91,9.88 18.09,13.52 15,11.27 11.91,13.52 13.09,9.88 10,7.64 13.82,7.64"/></svg>',
+  // China: one large and four small yellow stars on red
+  zh: (() => {
+    const star = (cx, cy, r, rot) => '<polygon fill="#ffde00" points="' + Array.from({ length: 10 }, (_, i) => {
+      const a = rot + (i * Math.PI) / 5 - Math.PI / 2, rr = i % 2 ? r * 0.382 : r;
+      return `${(cx + rr * Math.cos(a)).toFixed(2)},${(cy + rr * Math.sin(a)).toFixed(2)}`;
+    }).join(' ') + '"/>';
+    return '<svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#de2910"/>' +
+      star(5, 5, 3, 0) + star(10, 2, 1, 0.4) + star(12, 4, 1, 0.9) + star(12, 7, 1, 0) + star(10, 9, 1, 0.4) + '</svg>';
+  })(),
 };

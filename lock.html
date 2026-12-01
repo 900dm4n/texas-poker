@@ -22,12 +22,15 @@
   <div id="err" class="err" role="alert"></div>
 </form>
 <script>
-  const vi = /^vi\b/i.test(navigator.language || '');
-  const MSG = vi
-    ? { pin_wrong: 'Sai mã PIN (còn {left} lần thử)', pin_locked: 'Sai quá nhiều lần - chờ {sec} giây',
-        pin_not_set: 'Chưa sẵn sàng - vui lòng thử lại sau', pin_format: 'Nhập đủ 4 chữ số', other: 'Không kết nối được' }
-    : { pin_wrong: 'Wrong PIN ({left} tries left)', pin_locked: 'Too many wrong tries - wait {sec} seconds',
-        pin_not_set: 'Not available yet - please try again later', pin_format: 'Enter all 4 digits', other: 'Could not connect' };
+  const lang = (navigator.language || '').toLowerCase().slice(0, 2);
+  const MSG = {
+    vi: { pin_wrong: 'Sai mã PIN (còn {left} lần thử)', pin_locked: 'Sai quá nhiều lần - chờ {sec} giây',
+          pin_format: 'Nhập đủ 4 chữ số', other: 'Không kết nối được' },
+    zh: { pin_wrong: 'PIN 码错误（还剩 {left} 次机会）', pin_locked: '错误次数太多 - 请等待 {sec} 秒',
+          pin_format: '请输入 4 位数字', other: '无法连接' },
+    en: { pin_wrong: 'Wrong PIN ({left} tries left)', pin_locked: 'Too many wrong tries - wait {sec} seconds',
+          pin_format: 'Enter all 4 digits', other: 'Could not connect' },
+  }[lang === 'vi' || lang === 'zh' ? lang : 'en'];
   const fill = (s, a) => s.replace(/\{(\w+)\}/g, (_, k) => (a && a[k] != null ? a[k] : ''));
   const pin = document.getElementById('pin'), err = document.getElementById('err'), form = document.getElementById('f');
   let busy = false;
