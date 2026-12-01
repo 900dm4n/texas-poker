@@ -8,57 +8,6 @@ Play with friends, fill empty seats with **bots of three difficulty levels**.
 
 ---
 
-## ✨ Features
-
-### 🃏 Real Texas Hold'em
-- Full rules: rotating **dealer button**, **small / big blinds** (heads-up rule included), four betting rounds — **Pre-flop, Flop, Turn, River** — and the **Showdown**.
-- **Fold, Check, Call, Bet, Raise, All-in**, correct **minimum raises**, **side pots** for all-ins, uncalled bets returned, split pots with odd chips handled.
-- **Turn timer** (Off / 15 / 20 / 30 / 45 s, set by the host; real players get **10 extra seconds**, bots don't): a small white circle beside the active player empties as time runs out; when it's empty the player automatically checks, or folds if facing a bet.
-- **2 to 10 players** (the Texas Hold'em limits). Players who run out of chips can only watch; the last player with chips wins.
-- Proper hand evaluation (best 5 of 7 cards) for all 10 hand ranks, from Royal Flush down to High Card, with kickers.
-
-### 🎬 A table that feels alive
-- Classic oval table with players seated around it — inspired by the old Java poker games on Nokia phones.
-- **Dealer's deck** on the table: hole cards are thrown to each player one at a time **in the real dealing order** (clockwise from the dealer's left), and the flop, turn and river cards fly from the deck to the table — with a deliberately choppy, retro few-frame animation.
-- **Stage banners** — PRE-FLOP, FLOP, TURN, RIVER, SHOWDOWN — announce every street.
-- At the showdown the other players' cards **flip face up**, everyone gets 2 seconds to look, then a **result window** compares every hand: rank, best 5 cards, card value, and *why* the winner won (e.g. *"Flush beats Straight"*, *"both have One Pair — wins on kicker: K vs Q"*).
-- **Everything is synchronised**: the server runs each hand as a timeline, so every screen sees the same banner / deal / flip at the same moment, and nobody can act until the dealer has finished.
-
-### 💡 Helpers for players
-- **Best-hand finder**: your best possible hand is computed live from your cards + the board. The cards that make it are highlighted on the table (gold = the combination, blue = kickers) and the hand is highlighted in the **Hand Rankings** panel (bottom-right).
-- **Action log** (bottom-left): the last 4 moves, expandable to the full history.
-- **How To Play** window on the start screen explaining the rules.
-
-![Showdown](docs/screenshots/showdown.png)
-
-### 🏠 Lobby
-- **Lobby PIN code**: every time the server starts it makes a random 4-digit PIN and shows it in the server window. Until a device enters it, the server sends it nothing but a bare PIN box - no game name, page, scripts, images or data - so nobody can tell what is behind it. Everyone in the lobby can see the PIN to share it, and the host can **Change PIN code** at any time (players already in the lobby stay). 5 wrong tries lock that device out for 30 seconds, doubling each time; kicked players have to enter the PIN again.
-- **Master Code**: the server also makes a secret random 6-digit Master Code, shown only in the server window. Nobody is the host until someone presses **Enter Master Code** in the lobby and types it - that player becomes the host (wrong tries are limited the same way as the PIN). While the lobby has a host, the button is greyed out for everyone else; it works again if the host leaves or loses connection.
-- Shows every player's **name, avatar and local IP**, with 10 seats.
-- **Same starting chips for everyone**, plus small/big blinds, with a list of **popular tournament stacks** (WSOP Main Event 60,000 · Deep-stack 30,000 · Live tournament 20,000 · Online MTT 10,000 · Home game 5,000 · Sit & Go 1,500 · Turbo 500) — click one to apply it.
-- **Host controls**: the host can **Transfer Host** to another real player. If the host leaves, nobody is host until the Master Code is entered again. The host changes settings, presses **START**, adds/removes bots and kicks players (kicked players see *"You have been kicked"*).
-- During a game: **Quit Game** (wait in the lobby — you see who is still *Cooking* and who is *Out of chips*) and **Return All To Lobby** (host).
-
-![Lobby](docs/screenshots/lobby.png)
-
-### 🤖 Bots
-Fill any open seat with a computer player. Bots follow exactly the same rules and only choose legal moves. They estimate their winning chances with a quick Monte Carlo simulation, then play in their own style:
-
-| Level | Style | On the clock |
-|---|---|---|
-| **Casual** | Loose and passive — calls too often, rarely raises, misjudges its hand now and then | Acts fast, but sometimes gets distracted and uses most of the timer — and once in a while lets it run out |
-| **Experienced** | Solid and tight — plays by pot odds, value-bets, bluffs a little, respects big bets | Quick on easy spots, a few seconds longer on big decisions |
-| **Veteran** | Tricky — uses position and stack size, push/fold when short, slow-plays monsters, semi-bluffs and bluff-raises | Same calm rhythm with any cards (no timing tells), tanks on big decisions, never runs out of time |
-
-### 📱 Phones
-- Phones play in **landscape** (a "turn your phone sideways" screen appears in portrait).
-- **Dynamic scaling**: the table is laid out on a fixed design canvas and scaled to the screen, so every phone model shows the same layout — just bigger or smaller.
-- Handles iPhone notches / home-indicator space, touch input, and an optional fullscreen button (Android).
-
-![Phone](docs/screenshots/phone.png)
-
----
-
 ## 🚀 Quick start (Windows)
 
 1. Download or clone this repository.
@@ -87,6 +36,91 @@ python3 server.py --port 8000
 
 ---
 
+## ✨ Features
+
+### 🃏 Real Texas Hold'em
+- Full rules: rotating **dealer button**, **small / big blinds** (heads-up rule included), four betting rounds — **Pre-flop, Flop, Turn, River** — and the **Showdown**.
+- **Fold, Check, Call, Bet, Raise, All-in**, correct **minimum raises**, **side pots** for all-ins, uncalled bets returned, split pots with odd chips handled.
+- **Turn timer** (Off / 15 / 20 / 30 / 45 s, set by the host; real players get **10 extra seconds**, bots don't): a small white circle beside the active player empties as time runs out; when it's empty the player automatically checks, or folds if facing a bet.
+- **2 to 10 players** (the Texas Hold'em limits). Players who run out of chips can only watch; the last player with chips wins.
+- Proper hand evaluation (best 5 of 7 cards) for all 10 hand ranks, from Royal Flush down to High Card, with kickers.
+
+### 🎬 A table that feels alive
+- A **racetrack-shaped table** (straight sides, round ends) with the seats spaced evenly around it — inspired by the old Java poker games on Nokia phones.
+- **Classic playing cards**: traditional pips and court cards, with a big corner index so they stay readable on small phones.
+- **Dealer's deck** on the table: hole cards are thrown to each player one at a time **in the real dealing order** (clockwise from the dealer's left), and the flop, turn and river cards fly from the deck to the table — with a deliberately choppy, retro few-frame animation.
+- **Chips fly to the pot** whenever someone pays in: blinds, calls, bets, raises and all-ins.
+- **Stage banners** — PRE-FLOP, FLOP, TURN, RIVER, SHOWDOWN — announce every street.
+- At the showdown the other players' cards **flip face up**, everyone gets 2 seconds to look, then a **result window** compares every hand: rank, best 5 cards, card value, and *why* the winner won (e.g. *"Flush beats Straight"*, *"both have One Pair — wins on kicker: K vs Q"*). The final hand of a game is always shown before the champion is announced.
+- **Nothing overlaps**: seats, cards, bets and panels always keep at least a 2 px gap. On crowded tables and small screens they spread out, move in or shrink together until everything fits.
+
+### ⚡ Every screen in sync
+- The server runs each hand as a timeline, so every screen sees the same banner, deal, flip and chip animation at the same moment, and nobody can act until the dealer has finished.
+- Moves reach every screen **within a few milliseconds**: browsers keep a request waiting at the server, which answers the moment something changes.
+- Each browser measures how far its clock is from the server's, so timers and animations stay in step even on a slow Wi-Fi connection.
+- A phone that was locked or in the background catches up the moment it comes back.
+
+### 💡 Helpers for players
+- **Best-hand finder**: your best possible hand is computed live from your cards + the board. The cards that make it are highlighted on the table (gold = the combination, blue = kickers) and the hand is highlighted in the **Hand Rankings** panel (bottom-right).
+- **Action log** (bottom-left): the last 4 moves, expandable to the full history.
+- **How To Play** window on the start screen explaining the rules.
+
+![Showdown](docs/screenshots/showdown.png)
+
+### 🏠 Lobby
+- **Lobby PIN code**: a random 4-digit PIN, made on every server start. Until a device enters it, the server sends it nothing but a bare PIN box — no game name, page, scripts, images or data.
+  - Everyone in the lobby can see the PIN to share it; the host can **Change PIN code** (players already in the lobby stay).
+  - 5 wrong tries lock that device out for 30 seconds, doubling each time. Kicked players have to enter the PIN again.
+- **Master Code**: a secret random 6-digit code, shown only in the server window. Whoever enters it with **Enter Master Code** becomes the host.
+  - While the lobby has a host, the button is greyed out for everyone else. It works again if the host leaves or loses connection.
+  - Wrong tries are limited the same way as the PIN.
+- Shows every player's **name, avatar and local IP**, with 10 seats.
+- **Same starting chips for everyone**, plus small/big blinds, with a list of **popular tournament stacks** (WSOP Main Event 60,000 · Deep-stack 30,000 · Live tournament 20,000 · Online MTT 10,000 · Home game 5,000 · Sit & Go 1,500 · Turbo 500) — click one to apply it.
+- **Host controls**: change settings, press **START**, add/remove bots, kick players (they see *"You have been kicked"*) and **Transfer Host** to another real player.
+- During a game: **Quit Game** (wait in the lobby — you see who is still *Cooking* and who is *Out of chips*) and **Return All To Lobby** (host).
+
+![Lobby](docs/screenshots/lobby.png)
+
+### 🤖 Bots
+Fill any open seat with a computer player. Bots follow exactly the same rules and only choose legal moves. They estimate their winning chances with a quick Monte Carlo simulation, then play in their own style:
+
+| Level | Style | On the clock |
+|---|---|---|
+| **Casual** | Loose and passive — calls too often, rarely raises, misjudges its hand now and then | Quick — at most about 8 seconds even when distracted; on short timers (20 s or less) it very occasionally lets the clock run out |
+| **Experienced** | Solid and tight — plays by pot odds, value-bets, bluffs a little, respects big bets | Quick on easy spots, a few seconds longer on big decisions |
+| **Veteran** | Tricky — uses position and stack size, push/fold when short, slow-plays monsters, semi-bluffs and bluff-raises | Same calm rhythm with any cards (no timing tells), tanks on big decisions, never runs out of time |
+
+### 📱 Phones
+- Phones play in **landscape** (a "turn your phone sideways" screen appears in portrait).
+- **Dynamic scaling**: the table is laid out on a fixed design canvas and scaled to the screen, so every phone model shows the same layout — just bigger or smaller.
+- Handles iPhone notches and the Dynamic Island, the home-indicator space, touch input, and an optional fullscreen button (Android).
+- The log and hand-rankings panels expand to full size, with a close button.
+
+![Phone](docs/screenshots/phone.png)
+
+---
+
+## 📋 Requirements
+
+- **Server:** Windows (bundled Python), or any system with Python 3.10+.
+- **Players:** a recent browser — Chrome, Edge, Firefox or Safari. On iPhone / iPad: **iOS 16 or newer**.
+- All devices on the **same local network**.
+
+> **For home / local networks only.** The connection isn't encrypted (plain HTTP), so don't make the server reachable from the internet.
+
+## 🛠️ Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| A phone can't open the address | Check it's on the **same Wi-Fi** as the server PC (not mobile data or a guest network), and that Windows Firewall allows `python.exe` on **Private networks**. |
+| The address stopped working | The PC's local IP can change (e.g. after a router restart). Use the new address shown in the server window. |
+| The PIN box appears again | The host changed the PIN, or you were kicked — enter the current PIN. |
+| "Too many wrong tries" | Wait the time shown; the lock-out doubles with every 5 wrong tries (up to 5 minutes). |
+| The server says a port is busy | It tries the next ports automatically; or start it with `--port 9000`. |
+| The page looks broken on an iPhone | Update to iOS 16 or newer. |
+
+---
+
 ## 🖼️ Custom avatars
 
 Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the **`avatars/`** folder. They show up in the avatar picker after a page refresh — no restart needed. The included avatars are simple placeholders.
@@ -103,7 +137,7 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 | `bots.py` | Computer players: fast 7-card evaluator, Monte Carlo equity, the three play styles |
 | `lock.html` | The bare PIN box shown to devices that haven't entered the lobby PIN |
 | `static/index.html` | The single-page web app |
-| `static/app.js` | Client: lobby, table, animations, scaling, polling the server |
+| `static/app.js` | Client: lobby, table, animations, scaling, layout fitting, syncing with the server |
 | `static/i18n.js` | All on-screen text + hand/log wording |
 | `static/style.css` | Styling, including the phone layout |
 | `static/cards/` | Card faces (public-domain artwork, see Credits) |
@@ -112,15 +146,17 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 | `docs/screenshots/` | Images used in this README |
 
 ### How it works
-- The server (`server.py`) is a small threaded HTTP server built only on the Python standard library. Browsers poll `/api/state` a few times per second and send moves with `POST /api/...`.
-- The server is the single source of truth: it shuffles, deals, validates every action, runs the bots and drives a **per-hand timeline** (stage banner → dealer animation → betting). Each client receives the current phase and how far into it the table is, so animations line up on every screen.
+- The server (`server.py`) is a small threaded HTTP server built only on the Python standard library. Moves are sent with `POST /api/...`.
+- Browsers ask `/api/state` for news and the server **holds the request until something changes** (long polling), then answers at once. Replies are small: only new log entries are sent, a tiny `{"same": true}` when nothing changed, and text is gzip-compressed. Connections are kept open, and static files are cached.
+- The server is the single source of truth: it shuffles, deals, validates every action, runs the bots and drives a **per-hand timeline** (stage banner → dealer animation → betting). Each state says how far into each phase the table is and when it was sent; browsers correct for the network delay with an NTP-style clock sync, so animations line up on every screen.
 - Each player only ever receives their own hole cards until the showdown.
 - Text is never sent as finished sentences: the server sends message keys and data, and each browser writes the sentences itself.
 
 ### Development notes
 - No build step and no dependencies — edit the files and refresh the browser (restart the server after changing Python files).
 - The page links its scripts with a version number based on the file's modification time, so phones always load the latest code after a refresh.
-- For automated testing only, the environment variable `POKER_TEST_FAKE_IP=1` lets a request pretend to come from another computer (header `X-Fake-IP`). It is off by default and `start_poker.bat` never sets it.
+- Debug views: open the game with **`?debug=layout`** to outline any table elements that come closer than 2 px, or **`?debug=perf`** for a live readout of update delay, clock offset, redraw / seat-fitting times and data use.
+- For automated testing only, the environment variable `POKER_TEST_FAKE_IP=1` lets a request pretend to come from another computer (header `X-Fake-IP`) or simulate a slow network (header `X-Test-Delay`, in ms). It is off by default and `start_poker.bat` never sets it.
 
 ---
 

@@ -234,8 +234,9 @@ const I18N = {
     'log.kicked': '{name} was kicked from the lobby',
     'log.settings': 'Starting chips set to {chips} (blinds {sb}/{bb})',
     'log.game_started': 'Game started: {n} players, {chips} chips each, blinds {sb}/{bb}',
-    'log.auto_act': '{name} is disconnected - auto {action}',
-    'log.timeout': '{name} ran out of time - auto {action}',
+    'log.auto_act': '{name} is disconnected - auto {action}{why}',
+    'log.timeout': '{name} ran out of time - auto {action}{why}',
+    'log.why_check': ' (nothing to call)', 'log.why_fold': ' (facing a bet: {amount} to call, so no check)',
     'log.turn_time': 'Turn timer set to {sec} seconds', 'log.turn_time_off': 'Turn timer turned off',
     'log.pin_changed': '{name} changed the lobby PIN code',
     'log.master_host': '{name} entered the Master Code and is now the host',
@@ -479,8 +480,9 @@ const I18N = {
     'log.kicked': '{name} đã bị mời ra khỏi phòng',
     'log.settings': 'Chip khởi điểm: {chips} (mù {sb}/{bb})',
     'log.game_started': 'Bắt đầu: {n} người chơi, mỗi người {chips} chip, mù {sb}/{bb}',
-    'log.auto_act': '{name} mất kết nối - tự động {action}',
-    'log.timeout': '{name} hết giờ - tự động {action}',
+    'log.auto_act': '{name} mất kết nối - tự động {action}{why}',
+    'log.timeout': '{name} hết giờ - tự động {action}{why}',
+    'log.why_check': ' (không có cược phải theo)', 'log.why_fold': ' (đang có cược: phải theo {amount}, không thể xem bài)',
     'log.turn_time': 'Thời gian mỗi lượt: {sec} giây', 'log.turn_time_off': 'Đã tắt đồng hồ đếm giờ',
     'log.pin_changed': '{name} đã đổi mã PIN của phòng',
     'log.master_host': '{name} đã nhập Mã Chủ và trở thành chủ phòng',
@@ -738,8 +740,9 @@ const I18N = {
     'log.kicked': '{name} 被踢出了大厅',
     'log.settings': '初始筹码设为 {chips}（盲注 {sb}/{bb}）',
     'log.game_started': '游戏开始：{n} 名玩家，每人 {chips} 筹码，盲注 {sb}/{bb}',
-    'log.auto_act': '{name} 已断线 - 自动{action}',
-    'log.timeout': '{name} 超时 - 自动{action}',
+    'log.auto_act': '{name} 已断线 - 自动{action}{why}',
+    'log.timeout': '{name} 超时 - 自动{action}{why}',
+    'log.why_check': '（无需跟注）', 'log.why_fold': '（面对下注：需跟注 {amount}，不能过牌）',
     'log.turn_time': '回合计时设为 {sec} 秒', 'log.turn_time_off': '回合计时已关闭',
     'log.pin_changed': '{name} 修改了大厅 PIN 码',
     'log.master_host': '{name} 输入了主控码，现在是房主',
@@ -1049,7 +1052,11 @@ function logText(e) {
   if (a.hand) a.hand = describeHand(a.hand);
   if (a.stage) a.stage = stageName(a.stage);
   if (a.level) a.level = t('bot.' + a.level);
-  if (a.action) a.action = t('log.auto_' + a.action);
+  if (a.action) {
+    // why the automatic move: nothing to call -> check; facing a bet -> fold (can't check)
+    a.why = a.to_call == null ? '' : a.action === 'check' ? t('log.why_check') : t('log.why_fold', { amount: _fmtNum(a.to_call) });
+    a.action = t('log.auto_' + a.action);
+  }
   let key = 'log.' + e.k;
   if (e.k === 'win_pot') {
     const names = a.names || [];

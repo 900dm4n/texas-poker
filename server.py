@@ -74,8 +74,8 @@ LOG_EN = {
     "kicked": "{name} was kicked from the lobby",
     "settings": "Starting chips set to {chips} (blinds {sb}/{bb})",
     "game_started": "Game started: {n} players, {chips} chips each, blinds {sb}/{bb}",
-    "auto_act": "{name} is disconnected - auto {action}",
-    "timeout": "{name} ran out of time - auto {action}",
+    "auto_act": "{name} is disconnected - auto {action} ({to_call} to call)",
+    "timeout": "{name} ran out of time - auto {action} ({to_call} to call)",
     "pin_changed": "{name} changed the lobby PIN code",
     "master_host": "{name} entered the Master Code and is now the host",
     "turn_time": "Turn timer set to {sec} seconds",
@@ -541,7 +541,7 @@ class App:
                     elif p is None or now - p["last_seen"] > AUTO_ACT_AFTER:
                         legal = g.legal(s.id)
                         act = "check" if legal["can_check"] else "fold"
-                        self.log("auto_act", name=s.name, action=act)
+                        self.log("auto_act", name=s.name, action=act, to_call=legal["to_call"])
                         g.act(s.id, act)
         if job:  # think outside the lock so the web server stays responsive
             key, pid, view = job
@@ -974,6 +974,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": ERR_EN["bad_request"], "code": "bad_request", "args": {}}, 400)
 
 
+class QuietHTTPServer(ThreadingHTTPServer):
+    """Phones drop their open connection whenever they lock, sleep or leave the Wi-Fi - that's
+    normal with kept-open connections, so it isn't printed as an error. Real errors still are."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def ticker():
     while True:
         try:
@@ -1012,7 +1022,7 @@ def main():
     httpd = None
     for port in range(args.port, args.port + 20):
         try:
-            httpd = ThreadingHTTPServer((args.host, port), Handler)
+            httpd = QuietHTTPServer((args.host, port), Handler)
             break
         except OSError:
             continue

@@ -685,8 +685,10 @@ class Table:
         left = self.turn_left(now)
         if left is not None and left <= 0:  # out of time: check if possible, otherwise fold
             s = self.seats[self.current]
-            act = "check" if self.legal(s.id)["can_check"] else "fold"
-            self.log("timeout", name=s.name, action=act)
+            legal = self.legal(s.id)
+            act = "check" if legal["can_check"] else "fold"
+            # to_call says why: nothing to call -> check; facing a bet -> fold (no free check)
+            self.log("timeout", name=s.name, action=act, to_call=legal["to_call"])
             self.act(s.id, act)
         if self.stage == "hand_over" and self.next_hand_at and now >= self.next_hand_at:
             if self.final_hand():
