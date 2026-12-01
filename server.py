@@ -8,6 +8,7 @@ Text shown to players is produced by the browser (English / Vietnamese), so the 
 sends *keys + data* for log lines and errors; the English text is included as a fallback.
 """
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -162,6 +163,10 @@ class App:
         self.game_ids = []
         self.quit_ids = set()  # players who quit the running match (they wait in the lobby)
         self.log_entries = []
+        # every log entry is numbered, so a browser only downloads the entries it hasn't seen;
+        # log_epoch changes when the log is cleared (new game), telling browsers to start over
+        self.log_seq = 0
+        self.log_epoch = secrets.token_hex(3)
         self.server_ip = (lan_ips() or ["127.0.0.1"])[0]
         self.local_ips = set(lan_ips())
         self.kicked = {}      # token -> time, so the kicked client can be told why
@@ -184,7 +189,8 @@ class App:
             msg = tmpl.format(**flat)
         except (KeyError, IndexError):
             msg = tmpl
-        self.log_entries.append({"t": time.strftime("%H:%M:%S"), "k": key, "a": args, "msg": msg})
+        self.log_seq += 1
+        self.log_entries.append({"n": self.log_seq, "t": time.strftime("%H:%M:%S"), "k": key, "a": args, "msg": msg})
         del self.log_entries[:-1000]
 
     def _player(self, token):
@@ -449,6 +455,7 @@ class App:
             seated = seated[:MAX_PLAYERS]
             st = self.settings
             self.log_entries = []
+            self.log_epoch = secrets.token_hex(3)
             self.quit_ids = set()
             self.log("game_started", n=len(seated), chips=st["chips"], sb=st["sb"], bb=st["bb"])
             self.game = poker.Table([(q["id"], q["name"], q["avatar"]) for q in seated],
@@ -572,7 +579,27 @@ class App:
         return key, s.id, view
 
     # ---- state for one viewer
-    def state(self, token, ip, pass_=""):
+    def state(self, token, ip, pass_="", log_after=None, log_epoch=None, seen=None):
+        """One browser's view. To keep each poll small:
+        - only log entries newer than log_after are sent (all of them when log_epoch is stale);
+        - when nothing visible changed since the version `seen`, just {"same": true} is sent.
+        Times (ms_left / ms_elapsed / ms_ago) don't count as changes: browsers run their
+        timers and animations from the moment they first got them."""
+        out = self._state(token, ip)
+        if out.get("you") is None:
+            return out
+        log = self.log_entries[-300:]
+        full = log_epoch != self.log_epoch or log_after is None or (log and log_after < log[0]["n"] - 1)
+        out["version"] = hashlib.blake2b(json.dumps(
+            [_without_times(out), self.log_epoch, self.log_seq], separators=(",", ":")).encode(), digest_size=8).hexdigest()
+        if seen and seen == out["version"] and not full:
+            return {"same": True}
+        out["log"] = log if full else [e for e in log if e["n"] > log_after]
+        out["log_mode"] = "full" if full else "append"
+        out["log_epoch"] = self.log_epoch
+        return out
+
+    def _state(self, token, ip):
         with self.lock:
             me = None
             pid = self.tokens.get(token or "")
@@ -608,7 +635,6 @@ class App:
                           "settings": self.settings, "host_id": self.host_id, "pin": self.pin,
                           "host_active": self._host_active()},
                 "match": self._match_view() if self.game else None,
-                "log": self.log_entries[-300:],
                 "game": self._game_view(me["id"] if me else None) if self.game and not in_lobby else None,
             }
             return out
@@ -693,7 +719,20 @@ class App:
 APP = App()
 
 
+def _without_times(o):
+    """A copy of a state with the countdown / animation times left out (see App.state)."""
+    if isinstance(o, dict):
+        return {k: _without_times(v) for k, v in o.items() if k not in ("ms_left", "ms_elapsed", "ms_ago")}
+    if isinstance(o, list):
+        return [_without_times(v) for v in o]
+    return o
+
+
 class Handler(BaseHTTPRequestHandler):
+    # HTTP/1.1 keeps each browser's connection open between polls (no new connection
+    # 3 times a second). Every response sends Content-Length, which this needs.
+    protocol_version = "HTTP/1.1"
+    timeout = 120  # close connections that stay idle this long
     server_version = "TexasPoker/1.0"
 
     def log_message(self, *args):
@@ -730,10 +769,19 @@ class Handler(BaseHTTPRequestHandler):
         with open(os.path.join(BASE, "lock.html"), "rb") as f:
             self._send(200, f.read(), "text/html; charset=utf-8", cache="no-store")
 
-    def _file(self, root, rel):
+    def _file(self, root, rel, cache="no-cache"):
         path = os.path.realpath(os.path.join(root, unquote(rel)))
         if not path.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(path):
             return self._send(404, b"Not found", "text/plain")
+        st = os.stat(path)
+        etag = f'"{int(st.st_mtime)}-{st.st_size}"'
+        if self.headers.get("If-None-Match") == etag:  # the browser's copy is still current
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
         if path.endswith(".svg"):
             ctype = "image/svg+xml"
@@ -744,7 +792,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith((".css", ".html")):
             ctype += "; charset=utf-8"
         with open(path, "rb") as f:
-            self._send(200, f.read(), ctype)
+            self._send(200, f.read(), ctype, cache=cache, headers=[("ETag", etag)])
 
     def _index(self):
         """index.html with versioned asset links, so browsers (iPhone Safari especially)
@@ -774,9 +822,18 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._index()
         if path.startswith("/static/"):
-            return self._file(STATIC_DIR, path[len("/static/"):])
+            rel = path[len("/static/"):]
+            # app.js / style.css / i18n.js are linked as ?v=<file time>, so a copy can be kept
+            # until the file changes; card pictures never change; anything else is checked
+            if "v=" in url.query:
+                cache = "public, max-age=31536000, immutable"
+            elif rel.startswith("cards/"):
+                cache = "public, max-age=604800"
+            else:
+                cache = "no-cache"
+            return self._file(STATIC_DIR, rel, cache)
         if path.startswith("/avatars/"):
-            return self._file(AVATAR_DIR, path[len("/avatars/"):])
+            return self._file(AVATAR_DIR, path[len("/avatars/"):])  # can be swapped any time
         if path == "/api/config":
             return self._json({"avatars": list_avatars(), "recommended": RECOMMENDED, "turn_times": TURN_TIMES, "player_bonus": PLAYER_BONUS,
                                "hand_ranks": poker.HAND_RANKS,
@@ -785,7 +842,14 @@ class Handler(BaseHTTPRequestHandler):
                                "min_players": MIN_PLAYERS, "max_players": MAX_PLAYERS})
         if path == "/api/state":
             q = parse_qs(url.query)
-            return self._json(APP.state(q.get("token", [""])[0], self._ip(), self._pass()))
+            arg = lambda k: q.get(k, [None])[0]
+            try:
+                after = int(arg("la")) if arg("la") is not None else None
+            except ValueError:
+                after = None
+            with APP.lock:
+                return self._json(APP.state(arg("token") or "", self._ip(), self._pass(),
+                                            log_after=after, log_epoch=arg("le"), seen=arg("v")))
         self._send(404, b"Not found", "text/plain")
 
     def _ip(self):

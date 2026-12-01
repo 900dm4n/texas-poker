@@ -174,10 +174,18 @@ async function init() {
 
 let failures = 0;
 let locked = false; // set when this device lost access: stop polling
+// To keep polls small the server only sends what's new: log entries after the last one we
+// have, and {"same": true} when nothing visible changed since our version.
+let LOG = [], logEpoch = '', stateVersion = '';
 async function poll() {
   if (locked) return;
   try {
-    STATE = await api('/api/state?token=' + encodeURIComponent(TOKEN || ''));
+    const last = LOG.length ? LOG[LOG.length - 1].n : 0;
+    const q = `token=${encodeURIComponent(TOKEN || '')}&la=${last}&le=${encodeURIComponent(logEpoch)}&v=${encodeURIComponent(stateVersion)}`;
+    const fresh = await api('/api/state?' + q);
+    failures = 0;
+    if (fresh.same && STATE) return; // nothing changed - keep what is on screen
+    STATE = fresh;
     // this device's access ended (PIN changed / kicked): reload -> the server shows the PIN box
     if (STATE.locked) {
       if (!STATE.kicked) { location.replace('/'); return; }
@@ -187,7 +195,12 @@ async function poll() {
       locked = true;
       return;
     }
-    failures = 0;
+    stateVersion = STATE.version || '';
+    if (STATE.log) {
+      LOG = STATE.log_mode === 'append' && STATE.log_epoch === logEpoch ? LOG.concat(STATE.log).slice(-300) : STATE.log;
+      logEpoch = STATE.log_epoch || '';
+    }
+    STATE.log = LOG;
     render();
   } catch (e) {
     if (++failures === 3) toast(t('conn.lost'));
