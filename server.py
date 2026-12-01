@@ -863,8 +863,6 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "image/svg+xml"
         elif path.endswith(".webp"):
             ctype = "image/webp"
-        elif path.endswith(".wav"):
-            ctype = "audio/wav"
         elif path.endswith(".mp3"):
             ctype = "audio/mpeg"
         elif path.endswith(".mid"):
@@ -910,7 +908,7 @@ class Handler(BaseHTTPRequestHandler):
             # until the file changes; card pictures never change; anything else is checked
             if "v=" in url.query:
                 cache = "public, max-age=31536000, immutable"
-            elif rel.startswith(("cards/", "sounds/")):  # card pictures and sounds never change
+            elif rel.startswith("cards/"):  # the card pictures never change
                 cache = "public, max-age=604800"
             else:
                 cache = "no-cache"

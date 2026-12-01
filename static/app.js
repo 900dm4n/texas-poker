@@ -535,32 +535,13 @@ function placeDeck() {
 }
 
 // ---- Sound effects ---------------------------------------------------------------------
-// The game plays sounds for events (deal, check, win ...). Each event maps to sound files:
-//  - built in: Kenney's "Casino Audio" (CC0) card / chip sounds, qubodup's "Well Done" (CC0)
-//    applause, and a few sounds made for this game (static/sounds/*.wav);
-//  - an optional local sound pack: if the server PC has sfx_mp3/ and music_midi/ folders (see
-//    README), those files are used instead. They are git-ignored and never published.
-// Sounds are scheduled for the moment their animation happens (deal, card landing, chips
-// reaching the pot), so every screen hears them together. Browsers only allow audio after the
-// player has tapped / clicked once, so the files load on the first tap.
-const SOUNDS_BUILTIN = {
-  deal: { f: ['w/deal1', 'w/deal2', 'w/deal3', 'w/deal4'], v: 0.5 },
-  throw: { f: ['w/deal1', 'w/deal2', 'w/deal3', 'w/deal4'], v: 0.35 },
-  place: { f: ['w/place1', 'w/place2', 'w/place3'], v: 0.85 },
-  shuffle: { f: ['w/shuffle'], v: 0.55 },
-  flip: { f: ['w/flip'], v: 0.75 },
-  pot1: { f: ['w/chip1', 'w/chip2', 'w/chip3'], v: 0.8 },
-  pot2: { f: ['w/chips1', 'w/chips2', 'w/chips3'], v: 0.8 },
-  pot3: { f: ['w/stack1', 'w/stack2', 'w/stack3'], v: 0.8 },
-  fold: { f: ['w/fold1', 'w/fold2'], v: 0.6 },
-  check: { f: ['w/knock'], v: 0.7 },
-  turn: { f: ['w/turn'], v: 0.6 },
-  tick: { f: ['w/tick'], v: 0.45 },
-  win: [{ f: ['w/collect'], v: 0.7 }, { f: ['w/applause'], v: 0.6, d: 120, max: 2.6 }],
-  winfold: [{ f: ['w/collect'], v: 0.7 }, { f: ['w/applause'], v: 0.4, d: 120, max: 2.6 }],
-  lose: { f: ['w/ohh'], v: 0.75 },
-  champion: [{ f: ['w/applause'], v: 1 }, { f: ['w/collect'], v: 0.7, d: 150 }],
-};
+// The game ships without sound files. If the server PC has a sound pack - sfx_mp3/*.mp3 and
+// music_midi/*.mid next to server.py (see README; git-ignored, never published) - the game
+// plays them for its events (deal, check, win ...). Without it the game is simply silent and
+// the sound / music buttons stay hidden. A missing file just means that moment is silent.
+// Sounds are scheduled for the moment their animation / move happens, so every screen hears
+// them together. Browsers only allow audio after the player has tapped / clicked once, so the
+// files load on the first tap.
 const SOUNDS_PACK = {
   deal: { f: ['s/sfx_17', 's/sfx_18', 's/sfx_19'], v: 0.8 },
   throw: { f: ['s/sfx_17', 's/sfx_18', 's/sfx_19'], v: 0.8 },
@@ -591,21 +572,22 @@ const SOUNDS_PACK = {
   theme: { f: ['m/music_16'], v: 0.3 },
 };
 const SFX = {
-  ctx: null, out: null, buf: {}, midi: {}, loading: false, set: SOUNDS_BUILTIN,
+  ctx: null, out: null, buf: {}, midi: {}, loading: false, set: {},
   on: store.get('poker_sound') !== 'off', music: store.get('poker_music') !== 'off', theme: null,
 };
 
-// which files exist: the pack is used when the server has its folders (CONFIG.sound_pack)
-function soundSet() {
+// is there a sound pack on the server PC? (CONFIG.sound_pack lists its files)
+function hasSoundPack() {
   const pack = CONFIG && CONFIG.sound_pack;
-  return pack && (pack.sfx.length || pack.music.length) ? SOUNDS_PACK : SOUNDS_BUILTIN;
+  return !!(pack && (pack.sfx.length || pack.music.length));
 }
 function soundUrl(key) {
   const [kind, name] = key.split('/');
-  return kind === 'w' ? `/static/sounds/${name}.wav` : kind === 's' ? `/pack/sfx/${name}.mp3` : `/pack/music/${name}.mid`;
+  return kind === 's' ? `/pack/sfx/${name}.mp3` : `/pack/music/${name}.mid`;
 }
 
 function sfxUnlock() {
+  if (!hasSoundPack()) return; // no sounds: nothing to unlock or load
   try {
     if (!SFX.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -618,7 +600,7 @@ function sfxUnlock() {
     if (SFX.ctx.state !== 'running') SFX.ctx.resume().then(updateMusic, () => {});
     if (!SFX.loading && CONFIG) {
       SFX.loading = true;
-      SFX.set = soundSet();
+      SFX.set = SOUNDS_PACK;
       const pack = CONFIG.sound_pack || { sfx: [], music: [] };
       const keys = new Set();
       Object.values(SFX.set).forEach((d) => (Array.isArray(d) ? d : [d]).forEach((l) => l.f.forEach((k) => keys.add(k))));
@@ -837,6 +819,7 @@ function setMusic(on) {
 }
 function renderSoundButtons() {
   document.querySelectorAll('.sound-btn').forEach((b) => {
+    b.classList.toggle('hidden', !hasSoundPack()); // no sound files: no button
     b.textContent = SFX.on ? '🔊' : '🔇';
     b.title = t(SFX.on ? 'sound.on' : 'sound.off');
     b.classList.toggle('muted', !SFX.on);

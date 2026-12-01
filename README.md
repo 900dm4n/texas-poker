@@ -60,16 +60,34 @@ python3 server.py --port 8000
 - Each browser measures how far its clock is from the server's, so timers and animations stay in step even on a slow Wi-Fi connection.
 - A phone that was locked or in the background catches up the moment it comes back.
 
-### 🔊 Sounds
-Real card and chip recordings, timed to the animations so every screen hears them together:
-- the **shuffle** at the start of each hand, a **swish** for every card the dealer throws and a **snap** when a table card lands, the **flip** at the showdown;
-- **chips** landing in the pot (a bigger stack for bigger bets), a **knock-knock** on the table for a check, cards **pushed away** for a fold;
-- a soft **chime** when it's your turn and a **ticking clock** in its last 5 seconds;
-- the crowd: **applause** (and chips raked in) when you win, a disappointed **"ohhh"** when you lose at the showdown, and a long round of applause for the champion.
+### 🔊 Sounds (bring your own)
+The game supports sound effects, jingles and a lobby theme, but **ships without any sound files**. Without them it plays normally, just silently (the 🔊 / 🎵 buttons stay hidden).
 
-The 🔊 button (game top bar and lobby) turns sound on / off on that device.
+To add sound, put your own files next to `server.py`:
+- **`sfx_mp3/`** — MP3 sound effects
+- **`music_midi/`** — MIDI jingles and the lobby theme (played by a small built-in synthesizer)
 
-**Your own sound pack (optional, local only):** put `sfx_mp3/*.mp3` and `music_midi/*.mid` files next to `server.py`, named as listed in `SOUNDS_PACK` in `static/app.js`, and the game uses them instead of the built-in sounds — including UI sounds, jingles and a looping lobby theme with its own 🎵 button (MIDI files are played by a small built-in synthesizer). Both folders are git-ignored so they never get published; only use sounds you have the right to use.
+Both folders are git-ignored, so they never get published — only use sounds you have the right to use. Any file can be left out; that moment is just silent.
+
+| File | Plays when |
+|---|---|
+| `sfx_02.mp3` | Chips land in the pot; chips come to you when you win |
+| `sfx_06.mp3` | The bet slider moves |
+| `sfx_07.mp3` · `sfx_08.mp3` · `sfx_11.mp3` · `sfx_12.mp3` | Bet / raise · call · all-in · fold |
+| `sfx_09.mp3` | Clock tick in the last 5 seconds of your turn |
+| `sfx_10.mp3` | Shuffle at the start of a hand |
+| `sfx_13.mp3` · `sfx_14.mp3` | You lose at the showdown · you win a hand |
+| `sfx_17.mp3` – `sfx_19.mp3` | A card is dealt, thrown or flipped (one picked at random) |
+| `sfx_20.mp3` | Typing in a name or code box |
+| `sfx_21.mp3` – `sfx_23.mp3` | Check (one picked at random) |
+| `sfx_24.mp3` · `sfx_26.mp3` | Your turn · your time ran out or you were kicked |
+| `music_00.mid` · `music_01.mid` | Cancel · confirm buttons |
+| `music_03.mid` · `music_04.mid` · `music_05.mid` | A game starts · a player is knocked out · you became the host |
+| `music_16.mid` | Lobby theme (loops; 🎵 button) |
+| `music_25.mid` | An error message |
+| `music_30.mid` · `music_29.mid` · `music_31.mid` | Game over: you're the champion · you finished 2nd · you finished lower |
+
+Sounds in a match follow the game's shared timeline: deals, table cards and chips play with their animations, and every move is timed from the moment it happened on the server, corrected for each screen's network delay — so everyone at the table hears them together. The 🔊 button (game top bar and lobby) turns sound on / off on that device, 🎵 the lobby theme.
 
 ### 💡 Helpers for players
 - **Best-hand finder**: your best possible hand is computed live from your cards + the board. The cards that make it are highlighted on the table (gold = the combination, blue = kickers) and the hand is highlighted in the **Hand Rankings** panel (bottom-right).
@@ -129,7 +147,7 @@ Fill any open seat with a computer player. Bots follow exactly the same rules an
 | "Too many wrong tries" | Wait the time shown; the lock-out doubles with every 5 wrong tries (up to 5 minutes). |
 | The server says a port is busy | It tries the next ports automatically; or start it with `--port 9000`. |
 | The page looks broken on an iPhone | Update to iOS 16 or newer. |
-| No sound | Tap the page once (browsers only play sound after a tap), check the 🔊 button, and on iPhone turn off the silent switch. |
+| No sound | The game has no sound files of its own — add a sound pack (see **Sounds**). Then tap the page once (browsers only play sound after a tap), check the 🔊 button, and on iPhone turn off the silent switch. |
 
 ---
 
@@ -153,7 +171,7 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 | `static/i18n.js` | All on-screen text + hand/log wording |
 | `static/style.css` | Styling, including the phone layout |
 | `static/cards/` | Card faces (public-domain artwork, see Credits) |
-| `static/sounds/` | Sound effects (public-domain recordings + a few made for the game, see Credits) |
+| `sfx_mp3/`, `music_midi/` | Your own sound pack — optional, not included, git-ignored (see **Sounds**) |
 | `avatars/` | Avatar images |
 | `python/` | Portable Windows Python 3.14 (official *embeddable* package) |
 | `docs/screenshots/` | Images used in this README |
@@ -177,10 +195,9 @@ Put images (`.png .jpg .jpeg .gif .svg .webp .bmp`, square works best) into the 
 
 This project is released under the **[MIT License](LICENSE)** — free for anyone to use, copy, modify and share, including commercially. Just keep the copyright notice.
 
-The bundled portable Python in `python/` is not covered by this license; it keeps its own PSF License (see below). The card faces in `static/cards/` and the recorded sound effects in `static/sounds/` are public domain (see below); the few sounds made for the game are part of this project.
+The bundled portable Python in `python/` is not covered by this license; it keeps its own PSF License (see below). The card faces in `static/cards/` are public domain (see below).
 
 ## 📄 Credits
 
 - Card faces: [Vector Playing Cards](https://github.com/notpeter/Vector-Playing-Cards), originally by Byron Knoll, released into the public domain (or WTFPL where public domain isn't recognised). The J / Q / K pictures were converted to WebP to keep them small.
-- Card and chip sounds: [Casino Audio](https://kenney.nl/assets/casino-audio) by Kenney (CC0). Applause: ["Well Done"](https://opengameart.org/content/well-done) by qubodup (CC0). Both converted to WAV. The crowd "ohhh", your-turn chime, clock tick and check knock were made for this game.
 - Portable Python: the official Windows embeddable package from [python.org](https://www.python.org/), distributed under the PSF License (see `python/LICENSE.txt`).
