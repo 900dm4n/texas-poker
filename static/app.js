@@ -612,11 +612,11 @@ function placeTableMsg() {
 
 // ---- Seat fitting: keep every element at least MIN_GAP apart -----------------------------
 // After the seats are drawn they are measured. If any two come too close (or touch the top
-// bar, the corner panels, the action bar, the board or the screen edge), the oval is first
+// bar, the corner panels, the action bar, the board or the screen edge), the track is first
 // spread wider, then all seats shrink together a step at a time until everything has room.
 // The size is chosen once per hand (it only shrinks during a hand), so nothing jumps around.
 const SEAT_K = [1, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64, 0.58, 0.53, 0.48];
-const SEAT_SPREAD = [0, 3, 6, 9, 12]; // % added to the oval's horizontal radius
+const SEAT_SPREAD = [0, 3, 6, 9, 12]; // % added to the track's half-width
 const ME_MIN_K = 0.86;                // my own seat (and cards) never gets smaller than this
 const MIN_GAP = 2;                    // smallest allowed gap between table elements (design px)
 const FIT_GAP = MIN_GAP + 0.5;         // the fitter aims a little wider than MIN_GAP: sub-pixel
@@ -770,7 +770,7 @@ function fitSeatsNow() {
 }
 
 function seatSearch() {
-  // biggest seats first; for each size try more room around my seat, then a wider oval
+  // biggest seats first; for each size try more room around my seat, then a wider track
   let best = null;
   search:
   for (let ki = seatFit.ki; ki < SEAT_K.length; ki++) {

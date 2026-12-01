@@ -4,9 +4,6 @@ __pycache__/
 *.pyo
 # (not *.pyd - those are the portable Python's own modules in python/)
 
-# Temporary page written by the automated UI tests
-static/_t.html
-
 # Editors / OS clutter
 .vscode/
 .idea/

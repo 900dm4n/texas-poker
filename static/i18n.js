@@ -20,7 +20,6 @@
 
 const I18N = {
   en: {
-    'lang.name': 'English',
     'lang.label': 'Language',
     // join
     'join.sub': 'LAN poker for 2 – 10 players',
@@ -281,7 +280,6 @@ const I18N = {
   },
 
   vi: {
-    'lang.name': 'Tiếng Việt',
     'lang.label': 'Ngôn ngữ',
     'join.sub': 'Poker mạng LAN cho 2 – 10 người',
     'join.name': 'Tên của bạn',
@@ -526,7 +524,6 @@ const I18N = {
   },
 
   zh: {
-    'lang.name': '中文',
     'lang.label': '语言',
     // join
     'join.sub': '局域网扑克，2 – 10 名玩家',

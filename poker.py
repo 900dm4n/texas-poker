@@ -49,10 +49,6 @@ def new_deck():
     return deck
 
 
-def card_text(c):
-    return SHORT[VALUE[c[0]]] + {"s": "♠", "h": "♥", "d": "♦", "c": "♣"}[c[1]]
-
-
 # --------------------------------------------------------------------------- evaluation
 
 def _score(cards):
