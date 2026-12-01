@@ -145,7 +145,7 @@ const I18N = {
     'log.collapse': 'Collapse ▼',
     'log.empty': 'No actions yet.',
     'ranks.title': 'Hand rankings',
-    'ranks.order': 'best → worst',
+    'ranks.order': 'best → worst', 'ranks.expand': 'Expand ▲',
     'ranks.you': '  ◀ you',
     // showdown
     'res.title': 'Hand #{n} — Showdown',
@@ -399,7 +399,7 @@ const I18N = {
     'log.collapse': 'Thu gọn ▼',
     'log.empty': 'Chưa có hành động nào.',
     'ranks.title': 'Thứ hạng bài',
-    'ranks.order': 'mạnh → yếu',
+    'ranks.order': 'mạnh → yếu', 'ranks.expand': 'Mở rộng ▲',
     'ranks.you': '  ◀ bạn',
     'res.title': 'Ván #{n} — Lật bài',
     'res.hide': 'Ẩn ✕',
@@ -653,7 +653,7 @@ const I18N = {
     'log.collapse': '收起 ▼',
     'log.empty': '还没有任何行动。',
     'ranks.title': '牌型大小',
-    'ranks.order': '大 → 小',
+    'ranks.order': '大 → 小', 'ranks.expand': '展开 ▲',
     'ranks.you': '  ◀ 你',
     // showdown
     'res.title': '第 {n} 手 — 摊牌',

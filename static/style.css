@@ -339,7 +339,7 @@ select:disabled { opacity: .75; }
    not the real screen, so the header with its buttons always stays visible) */
 .corner-panel.expanded { display: flex; flex-direction: column; max-height: calc(100% - 64px); z-index: 12; }
 .corner-panel.expanded .log-list { flex: 1 1 auto; min-height: 0; }
-.ranks-toggle { display: none; }
+.ranks-toggle { flex: none; }
 /* big close button beside an open panel: right of the log, left of the rankings */
 .panel-close {
   display: none; position: absolute; top: 0; width: 38px; height: 38px; border-radius: 50%;
@@ -355,16 +355,28 @@ select:disabled { opacity: .75; }
 .log-item.win { color: #8ff0b4; }
 .log-item.muted { color: var(--muted); }
 
-.ranks-panel { right: 10px; width: 290px; }
+.ranks-panel { right: 10px; width: 230px; }
+.ranks-panel:not(.expanded) .corner-head small { display: none; } /* "best -> worst" only when open */
 .rank-row { display: flex; align-items: center; gap: 6px; padding: 2px 5px; border-radius: 6px; font-size: 12px; border: 1px solid transparent; }
 .rank-no { width: 16px; color: var(--muted); font-size: 11px; text-align: right; }
-.rank-name { flex: 1; white-space: nowrap; }
-.rank-ex { display: flex; gap: 1px; }
-.mini { font-size: 10px; background: #f4f2ea; color: #111; border-radius: 3px; padding: 0 2px; min-width: 20px; text-align: center; font-weight: 700; }
-.mini.red { color: #cc1f22; }
+.rank-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rank-name { white-space: nowrap; }
+.rank-desc { display: none; color: var(--muted); font-size: 11px; line-height: 1.25; white-space: normal; }
+.rank-ex { display: none; gap: 3px; flex: none; }
+/* example cards in the rankings panel / How To Play: the same card faces as the table */
+.card.rk { width: 34px; height: 48px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+.card.rk .cr { font-size: 9px; } /* cards under 30 px wide (phones); bigger ones size it by width */
+.card.rk .cr i { font-size: 8px; }
 .rank-row.hit { background: rgba(245,197,66,.2); border-color: var(--gold); box-shadow: 0 0 12px rgba(245,197,66,.45); }
 .rank-row.hit .rank-name { color: var(--gold); font-weight: 800; }
 .rank-row.hit .rank-name::after { content: var(--you-label, "  ◀ you"); font-size: 10px; }
+/* open (PC and phones): each hand with its 5 example cards, on a PC also a short description;
+   the list scrolls, not the panel (that would clip the close button beside it) */
+.ranks-panel.expanded { width: 400px; }
+.ranks-panel.expanded #ranks-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ranks-panel.expanded .rank-ex { display: flex; }
+.ranks-panel.expanded .rank-desc { display: block; }
+.ranks-panel.expanded .rank-row { gap: 8px; padding: 3px 6px; }
 
 /* ---------------- showdown result */
 /* centred over the table, inside the area the Dynamic Island / notch can't reach;
@@ -538,13 +550,15 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
   .ranks-panel .corner-head { padding-right: 22px; }
   .ranks-panel .corner-head { gap: 3px; letter-spacing: 0; font-size: 9px; }
   .ranks-panel .corner-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ranks-panel.expanded { width: 236px; max-height: calc(100% - 30px - 8px - max(4px, env(safe-area-inset-bottom))); }
+  .ranks-panel.expanded { width: 262px; max-height: calc(100% - 30px - 8px - max(4px, env(safe-area-inset-bottom))); }
   /* the list scrolls, not the panel - a scrolling panel would clip the close button beside it */
   .ranks-panel.expanded #ranks-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .ranks-panel.expanded .rank-ex { display: flex; }
   .ranks-panel.expanded .rank-row { font-size: 11px; gap: 5px; line-height: 1.55; }
   .ranks-panel.expanded .rank-no { width: 13px; font-size: 9px; }
-  .ranks-panel.expanded .mini { font-size: 9px; min-width: 17px; padding: 0 1px; }
+  .ranks-panel.expanded .card.rk { width: 26px; height: 36px; border-radius: 3px; }
+  .ranks-panel.expanded .rank-ex { gap: 2px; }
+  .ranks-panel.expanded .rank-desc { display: none; }
 
   .ranks-panel { right: var(--gutter-r); width: 120px; max-height: none; overflow: visible; }
   .rank-ex { display: none; }
@@ -815,7 +829,7 @@ button, input, .avatar-opt, .reco-item { touch-action: manipulation; }
 .howto-rank .rank-no { width: 18px; }
 .howto-rank-name { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
 .howto-rank-name small { color: var(--muted); font-size: 11px; }
-.howto-rank .rank-ex { display: flex !important; gap: 2px; }
+.howto-rank .rank-ex { display: flex !important; gap: 3px; }
 .howto-card .modal-actions { margin-top: 10px; }
 @media (max-height: 540px) {
   .howto-card { max-height: 94vh; padding: 10px 12px; }

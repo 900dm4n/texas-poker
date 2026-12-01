@@ -18,7 +18,7 @@ let STATE = null;
 let joinAvatar = null;
 let profileAvatar = null;
 let logExpanded = false;
-let ranksExpanded = false;  // phones: the rankings panel can open to show the example cards
+let ranksExpanded = false;  // the rankings panel can open to show each hand's example cards
 let dismissedResult = null;
 let busy = false;
 let botPickSlot = null;     // lobby slot where the manager is choosing a bot difficulty
@@ -127,7 +127,7 @@ function renderHowto() {
       inner = `<div class="howto-ranks">${(CONFIG ? CONFIG.hand_ranks : []).map((h, i) => `
         <div class="howto-rank"><span class="rank-no">${i + 1}</span>
           <span class="howto-rank-name"><b>${esc(rankName(h.key))}</b><small>${esc(t('handdesc.' + h.key))}</small></span>
-          <span class="rank-ex">${h.example.map((c) => `<span class="mini ${c[1] === 'h' || c[1] === 'd' ? 'red' : ''}">${c[0] === 'T' ? '10' : c[0]}${SUIT[c[1]]}</span>`).join('')}</span>
+          <span class="rank-ex">${h.example.map((c) => cardHTML(c, 'rk')).join('')}</span>
         </div>`).join('')}</div>`;
     } else {
       inner = `<ul>${body.map((p) => `<li>${richText(p)}</li>`).join('')}</ul>`;
@@ -502,7 +502,7 @@ function fitTable() {
 }
 function relayout() {
   barMax = 0;
-  if (ranksExpanded && !compactMQ.matches) expandPanel('ranks', false); // only phones expand it
+  renderRanksPanel(); // phone and PC word the toggle differently
   applyScale();
   fitTable();
   sigs.seats = null; // seat layout depends on the screen mode
@@ -1387,10 +1387,11 @@ function buildRanksPanel() {
   $('ranks-list').innerHTML = CONFIG.hand_ranks.map((h, i) => `
     <div class="rank-row" data-key="${h.key}" title="${esc(t('handdesc.' + h.key))}">
       <span class="rank-no">${i + 1}</span>
-      <span class="rank-name">${esc(rankName(h.key))}</span>
-      <span class="rank-ex">${h.example.map((c) => `<span class="mini ${c[1] === 'h' || c[1] === 'd' ? 'red' : ''}">${c[0] === 'T' ? '10' : c[0]}${SUIT[c[1]]}</span>`).join('')}</span>
+      <span class="rank-text"><span class="rank-name">${esc(rankName(h.key))}</span><small class="rank-desc">${esc(t('handdesc.' + h.key))}</small></span>
+      <span class="rank-ex">${h.example.map((c) => cardHTML(c, 'rk')).join('')}</span>
     </div>`).join('');
   sigs.ranksHl = null;
+  renderRanksPanel(); // the toggle's wording follows the language
 }
 
 function renderGame() {
@@ -1786,9 +1787,13 @@ function expandPanel(name, on) {
   renderRanksPanel();
 }
 
+// Closed: just the hand names (yours highlighted). Open (PC and phones): each hand with its
+// 5 example cards - and on a PC a short description too.
 function renderRanksPanel() {
   $('ranks-panel').classList.toggle('expanded', ranksExpanded);
-  $('ranks-toggle').textContent = ranksExpanded ? '▼' : '▲';
+  $('ranks-toggle').textContent = compactMQ.matches
+    ? (ranksExpanded ? '▼' : '▲')
+    : t(ranksExpanded ? 'log.collapse' : 'ranks.expand');
 }
 
 function renderLog() {
